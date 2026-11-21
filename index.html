@@ -75,18 +75,80 @@
         </div>
       </div>
 
-      <section id="result-card" class="result-card is-match" aria-live="polite">
-        <span class="result-label">照合結果</span>
-        <div class="result-message-row">
-          <span class="result-icon" aria-hidden="true"><span id="result-icon" class="result-icon-glyph">✓</span></span>
-          <strong id="result-message">金額が一致しています</strong>
+      <section class="card" aria-labelledby="pos-heading">
+        <div class="section-heading">
+          <div>
+            <span class="step-number">03</span>
+            <h2 id="pos-heading">レジの表示</h2>
+          </div>
+          <span class="section-note">レジの画面を見て入力</span>
         </div>
-        <p>差額 <span id="difference">0円</span></p>
+        <div class="pos-grid">
+          <div class="pos-field">
+            <label class="field-label" for="pos-total">売上総額</label>
+            <div class="field-wrap yen"><input id="pos-total" data-pos="total" type="number" inputmode="numeric" min="0" step="1" placeholder="0"></div>
+          </div>
+          <div class="pos-field">
+            <label class="field-label" for="pos-items">点数</label>
+            <div class="field-wrap items"><input id="pos-items" data-pos="items" type="number" inputmode="numeric" min="0" step="1" placeholder="0"></div>
+          </div>
+          <div class="pos-field">
+            <label class="field-label" for="pos-cash">現金（売上現金）</label>
+            <div class="field-wrap yen"><input id="pos-cash" data-pos="cash" type="number" inputmode="numeric" min="0" step="1" placeholder="0"></div>
+          </div>
+          <div class="pos-field">
+            <label class="field-label" for="pos-qr">QRコード決済</label>
+            <div class="field-wrap yen"><input id="pos-qr" data-pos="qr" type="number" inputmode="numeric" min="0" step="1" placeholder="0"></div>
+          </div>
+          <div class="pos-field">
+            <label class="field-label" for="pos-card">クレジットカード</label>
+            <div class="field-wrap yen"><input id="pos-card" data-pos="card" type="number" inputmode="numeric" min="0" step="1" placeholder="0"></div>
+          </div>
+          <div class="pos-field">
+            <label class="field-label" for="pos-drawer">レジ金（準備金を含む）</label>
+            <div class="field-wrap yen"><input id="pos-drawer" data-pos="drawer" type="number" inputmode="numeric" min="0" step="1" placeholder="0"></div>
+          </div>
+        </div>
+        <div id="pos-summary" class="pos-summary" hidden>
+          <p id="pos-sum-line" hidden></p>
+          <p id="pos-float-line" class="is-warning" hidden></p>
+        </div>
+      </section>
+
+      <section class="results" aria-labelledby="results-heading">
+        <h2 id="results-heading" class="results-heading">照合結果</h2>
+        <div class="check-grid">
+          <article id="register-check" class="check-card is-pending">
+            <h3 class="check-title">レジと手元の現金</h3>
+            <div class="result-message-row">
+              <span class="result-icon" aria-hidden="true"><span id="register-icon" class="result-icon-glyph">–</span></span>
+              <strong id="register-message" aria-live="polite">レジ金を入力すると照合します</strong>
+            </div>
+            <dl id="register-figures" class="check-figures" hidden>
+              <div><dt id="register-expected-label">レジ金（レジの表示）</dt><dd id="register-expected">0円</dd></div>
+              <div><dt>手元の現金</dt><dd id="register-counted">0円</dd></div>
+              <div class="is-diff"><dt>差額</dt><dd id="register-diff">0円</dd></div>
+            </dl>
+          </article>
+          <article id="sales-check" class="check-card is-pending">
+            <h3 class="check-title">売上と当日券</h3>
+            <div class="result-message-row">
+              <span class="result-icon" aria-hidden="true"><span id="sales-icon" class="result-icon-glyph">–</span></span>
+              <strong id="sales-message" aria-live="polite">当日券の単価を入力すると照合します</strong>
+            </div>
+            <dl id="sales-figures" class="check-figures" hidden>
+              <div><dt>売上合計<small id="sales-breakdown">売上現金</small></dt><dd id="sales-total">0円</dd></div>
+              <div><dt>当日券売上合計</dt><dd id="sales-tickets">0円</dd></div>
+              <div class="is-diff"><dt>差額</dt><dd id="sales-diff">0円</dd></div>
+              <div id="items-row" hidden><dt>点数（レジ）と当日券の枚数</dt><dd id="items-value"></dd></div>
+            </dl>
+          </article>
+        </div>
       </section>
 
       <section id="suggestions-card" class="suggestions-card" aria-labelledby="suggestions-heading" hidden>
         <div class="suggestions-heading">
-          <div><span class="step-number">03</span><h2 id="suggestions-heading">入力ずれの候補</h2></div>
+          <div><span class="step-number">04</span><h2 id="suggestions-heading">入力ずれの候補</h2></div>
           <span id="suggestions-count" class="suggestions-count"></span>
         </div>
         <p id="suggestions-lead" class="suggestions-lead"></p>
@@ -127,8 +189,8 @@
         <p id="reset-sheet-desc" class="sheet-desc">消す範囲を選んでください。元には戻せません。</p>
         <div class="sheet-actions">
           <button id="reset-counts-button" class="sheet-button sheet-primary" type="button">
-            枚数だけリセット
-            <span>券種・単価・釣り銭準備金は残します</span>
+            集計だけリセット
+            <span>枚数とレジの金額を消し、券種・単価・釣り銭準備金は残します</span>
           </button>
           <button id="reset-all-button" class="sheet-button sheet-danger" type="button">
             すべてリセット
@@ -173,7 +235,7 @@
     <div id="preset-sheet" class="sheet-scrim" hidden>
       <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="preset-sheet-title" aria-describedby="preset-sheet-desc">
         <h2 id="preset-sheet-title">共有された設定を読み込みますか？</h2>
-        <p id="preset-sheet-desc" class="sheet-desc">今の券種・単価・釣り銭準備金が次の内容に置き換わり、入力した枚数はすべて消えます。</p>
+        <p id="preset-sheet-desc" class="sheet-desc">今の券種・単価・釣り銭準備金が次の内容に置き換わり、入力した枚数やレジの金額はすべて消えます。</p>
         <ul id="preset-preview" class="preset-preview"></ul>
         <div class="sheet-actions">
           <button id="preset-apply-button" class="sheet-button sheet-primary" type="button">読み込む</button>

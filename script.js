@@ -1,6 +1,8 @@
 "use strict";
 
 const CASH_DENOMINATIONS = [10000, 5000, 1000, 500, 100, 50, 10, 5, 1];
+// レジの表示：売上総額・点数・現金（売上現金）・QR・クレカ・レジ金（準備金を含む）
+const POS_FIELDS = ["total", "items", "cash", "qr", "card", "drawer"];
 const STORAGE_KEY = "event-cash-ticket-counter-v1";
 const HANDLED_PRESETS_KEY = "event-cash-ticket-preset-handled-v1";
 const LEGACY_PRESET_MEMORY_KEY = "event-cash-ticket-preset-v1";
@@ -26,10 +28,32 @@ const cashBreakdown = document.getElementById("cash-breakdown");
 const cashGrossElement = document.getElementById("cash-gross");
 const floatTotalElement = document.getElementById("float-total");
 const ticketTotalElement = document.getElementById("ticket-total");
-const resultCard = document.getElementById("result-card");
-const resultIcon = document.getElementById("result-icon");
-const resultMessage = document.getElementById("result-message");
-const differenceElement = document.getElementById("difference");
+const posInputs = Object.fromEntries(POS_FIELDS.map((key) => [key, document.getElementById(`pos-${key}`)]));
+const posSummary = document.getElementById("pos-summary");
+const posSumLine = document.getElementById("pos-sum-line");
+const posFloatLine = document.getElementById("pos-float-line");
+const registerCheck = {
+  card: document.getElementById("register-check"),
+  icon: document.getElementById("register-icon"),
+  message: document.getElementById("register-message"),
+  figures: document.getElementById("register-figures"),
+};
+const registerExpectedLabel = document.getElementById("register-expected-label");
+const registerExpectedElement = document.getElementById("register-expected");
+const registerCountedElement = document.getElementById("register-counted");
+const registerDiffElement = document.getElementById("register-diff");
+const salesCheck = {
+  card: document.getElementById("sales-check"),
+  icon: document.getElementById("sales-icon"),
+  message: document.getElementById("sales-message"),
+  figures: document.getElementById("sales-figures"),
+};
+const salesBreakdownElement = document.getElementById("sales-breakdown");
+const salesTotalElement = document.getElementById("sales-total");
+const salesTicketsElement = document.getElementById("sales-tickets");
+const salesDiffElement = document.getElementById("sales-diff");
+const itemsRow = document.getElementById("items-row");
+const itemsValueElement = document.getElementById("items-value");
 const suggestionsCard = document.getElementById("suggestions-card");
 const suggestionsLead = document.getElementById("suggestions-lead");
 const ticketSuggestions = document.getElementById("ticket-suggestions");
@@ -149,12 +173,24 @@ function getCashState() {
 
 const getFloatAmount = () => safeNumber(floatInput.value);
 
+// レジの表示は「未入力」と「0」を区別する（未入力の欄は照合に使わない）
+const readOptionalNumber = (input) => (input.value === "" ? null : safeNumber(input.value));
+
+function getPosState() {
+  return Object.fromEntries(POS_FIELDS.map((key) => [key, readOptionalNumber(posInputs[key])]));
+}
+
+function clearPosInputs() {
+  POS_FIELDS.forEach((key) => { posInputs[key].value = ""; });
+}
+
 function saveState(cash = getCashState()) {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({
       cash,
       float: getFloatAmount(),
       tickets: tickets.map(({ name, price, count }) => ({ name, price, count })),
+      pos: getPosState(),
     }));
   } catch (_) { /* 保存不可でも計算は継続 */ }
 }
@@ -168,6 +204,10 @@ function restoreState() {
         document.getElementById(`cash-${denomination}`).value = value || "";
       });
       floatInput.value = safeNumber(state.float) || "";
+      POS_FIELDS.forEach((key) => {
+        const value = state.pos?.[key];
+        posInputs[key].value = value === null || value === undefined || value === "" ? "" : String(safeNumber(value));
+      });
       if (Array.isArray(state.tickets)) {
         tickets = state.tickets.map((ticket) => newTicket(String(ticket.name || ""), ticket.price, ticket.count));
       } else if (state.tickets && typeof state.tickets === "object") {
@@ -186,8 +226,9 @@ function greatestCommonDivisor(a, b) {
 }
 
 // 差額 target を券の単価の組み合わせで表す候補を探す。
-// limitToEntered が true（現金が不足＝券を多く入力した側）のときは、入力済みの枚数を超える候補を出さない。
-function findDifferenceSolutions(target, sourceTickets, limitToEntered) {
+// limitToEntered が true（券を多く入力した側）のときは、入力済みの枚数を超える候補を出さない。
+// preferredCount（レジの点数との差）があれば、合計枚数がそれと合う候補を先に並べる。
+function findDifferenceSolutions(target, sourceTickets, limitToEntered, preferredCount = null) {
   const usable = sourceTickets
     .filter((ticket) => ticket.price > 0 && (!limitToEntered || ticket.count > 0))
     .map((ticket) => ({ ...ticket, cap: limitToEntered ? ticket.count : Infinity }))
@@ -227,7 +268,10 @@ function findDifferenceSolutions(target, sourceTickets, limitToEntered) {
     counts[index] = 0;
   }
   search(0, target);
-  return solutions.sort((a, b) => a.totalCount - b.totalCount || a.typeCount - b.typeCount).slice(0, MAX_SUGGESTIONS);
+  const preferredFirst = (solution) => (solution.totalCount === preferredCount ? 0 : 1);
+  return solutions
+    .sort((a, b) => preferredFirst(a) - preferredFirst(b) || a.totalCount - b.totalCount || a.typeCount - b.typeCount)
+    .slice(0, MAX_SUGGESTIONS);
 }
 
 // 1つの金種を数え間違えたと考えると差額に合う候補。
@@ -242,22 +286,58 @@ function findCashCandidates(difference, cash) {
     .slice(0, MAX_CASH_SUGGESTIONS);
 }
 
-function showSuggestions(difference, cash) {
-  const target = Math.abs(difference);
-  const ticketSolutions = findDifferenceSolutions(target, tickets, difference < 0);
-  const cashCandidates = findCashCandidates(difference, cash);
-  const ticketDirection = difference > 0 ? "少なく" : "多く";
-  const cashDirection = difference > 0 ? "多く" : "少なく";
+// 入力ずれの候補。
+// - registerDiff: 手元の現金 − レジ金（レジの表示）。レジの表示が未入力なら null
+// - salesDiff:    売上合計（売上現金＋QR＋クレカ）− 当日券売上合計。当日券が未設定なら null
+// レジと比べられるときは、差額を「現金の過不足（registerDiff）」と
+// 「当日券とレジの売上の差（salesDiff − registerDiff）」に分けて、それぞれの原因を探す。
+// - floatGap:     （レジ金 − レジの現金）− 釣り銭準備金。レジ側の準備金と入力した準備金の違い
+function showSuggestions({ registerDiff, salesDiff, cash, itemsDiff, floatGap = 0, registerFloat = null }) {
+  const registerKnown = registerDiff !== null;
+  const cashBase = registerKnown ? registerDiff : (salesDiff ?? 0);
+  // 当日券と売上が合っているときは、当日券側の候補は出さない（レジの打ち間違いの可能性が高い）
+  const rawTicketBase = !salesDiff ? 0 : registerKnown ? salesDiff - registerDiff : salesDiff;
+  // 当日券との差がちょうど準備金の入力の違いと同じなら、原因は準備金の入力なので券の候補は出さない
+  const explainedByFloat = floatGap !== 0 && rawTicketBase === floatGap;
+  const ticketBase = explainedByFloat ? 0 : rawTicketBase;
+  const visible = cashBase !== 0 || (salesDiff ?? 0) !== 0;
+  suggestionsCard.hidden = !visible;
+  if (!visible) return { cashCount: 0, ticketCount: 0, explained: false };
+
+  // 点数の差と同じ向きなら、その枚数に合う候補を先に出す
+  const preferredCount = itemsDiff !== null && itemsDiff !== 0 && Math.sign(itemsDiff) === Math.sign(ticketBase) ? Math.abs(itemsDiff) : null;
+  const ticketSolutions = ticketBase ? findDifferenceSolutions(Math.abs(ticketBase), tickets, ticketBase < 0, preferredCount) : [];
+  const cashCandidates = cashBase ? findCashCandidates(cashBase, cash) : [];
+  const ticketDirection = ticketBase > 0 ? "少なく" : "多く";
+  const cashDirection = cashBase > 0 ? "多く" : "少なく";
   const total = ticketSolutions.length + cashCandidates.length;
 
-  suggestionsCard.hidden = false;
-  suggestionsLead.textContent = `${formatYen(target)}の差額について、考えられる原因の候補です。`;
-  suggestionsCount.textContent = total ? `${total}件表示` : "候補なし";
+  let lead;
+  if (explainedByFloat) {
+    lead = `${registerDiff ? `現金の過不足が${formatYen(Math.abs(registerDiff))}あります。` : ""}当日券との差${formatYen(Math.abs(floatGap))}は、釣り銭準備金の入力（${formatYen(registerFloat - floatGap)}）がレジ（${formatYen(registerFloat)}）と違うためです。準備金を確認してください。`;
+  } else if (!registerKnown) {
+    lead = `${formatYen(Math.abs(salesDiff))}の差額について、考えられる原因の候補です。`;
+  } else if (salesDiff === null) {
+    lead = `レジの表示と手元の現金が${formatYen(Math.abs(registerDiff))}ずれています。考えられる原因の候補です。`;
+  } else if (registerDiff === 0) {
+    lead = "レジと手元の現金は合っています。当日券の枚数か、レジの打ち間違いを確認してください。";
+  } else if (salesDiff === 0) {
+    lead = `当日券と売上は合っていますが、レジの表示と手元の現金が${formatYen(Math.abs(registerDiff))}ずれています。レジの打ち間違いか、現金の数え間違いを確認してください。`;
+  } else if (ticketBase === 0) {
+    lead = `当日券とレジの売上は合っています。差額${formatYen(Math.abs(registerDiff))}は現金の過不足です。`;
+  } else {
+    lead = `現金の過不足が${formatYen(Math.abs(registerDiff))}、当日券とレジの売上の差が${formatYen(Math.abs(ticketBase))}あります。`;
+  }
+  if (floatGap !== 0 && ticketBase !== 0) lead += "釣り銭準備金がレジの表示と合っていない点も確認してください。";
+  if (ticketBase !== 0 && itemsDiff === 0) lead += "点数は合っているので、単価の違う券の打ち間違いも考えられます。";
+  suggestionsLead.textContent = lead;
+  suggestionsCount.textContent = total ? `${total}件表示` : explainedByFloat ? "" : "候補なし";
 
   ticketSuggestions.hidden = ticketSolutions.length === 0;
   suggestionsList.innerHTML = ticketSolutions.map((solution) => {
     const details = solution.items.map(({ ticket, count }) => `${escapeHtml(ticket.name.trim() || "名称未入力の券")}を${count.toLocaleString("ja-JP")}枚`).join("、");
-    return `<li>${details}${ticketDirection}入力している可能性<span class="suggestion-meta">合計 ${solution.totalCount.toLocaleString("ja-JP")}枚・${solution.typeCount}券種</span></li>`;
+    const matchesItems = preferredCount !== null && solution.totalCount === preferredCount ? "・点数の差とも合います" : "";
+    return `<li>${details}${ticketDirection}入力している可能性<span class="suggestion-meta">合計 ${solution.totalCount.toLocaleString("ja-JP")}枚・${solution.typeCount}券種${matchesItems}</span></li>`;
   }).join("");
 
   cashSuggestions.hidden = cashCandidates.length === 0;
@@ -265,13 +345,44 @@ function showSuggestions(difference, cash) {
     `<li>${denominationName(denomination)}を${count.toLocaleString("ja-JP")}枚${cashDirection}数えている可能性<span class="suggestion-meta">${denominationName(denomination)}の枚数を数え直してください</span></li>`
   )).join("");
 
-  suggestionsEmpty.hidden = total > 0;
+  suggestionsEmpty.hidden = total > 0 || explainedByFloat;
   if (total === 0) {
     suggestionsEmpty.textContent = tickets.some((ticket) => ticket.price > 0)
-      ? "この差額に合う候補は見つかりませんでした。単価・現金の枚数・釣り銭準備金を確認してください。"
+      ? "この差額に合う候補は見つかりませんでした。単価・現金の枚数・釣り銭準備金・レジの表示を確認してください。"
       : "この差額に合う現金の数え間違いは見つかりませんでした。券種の単価を入力すると、当日券の入力ずれも探せます。";
   }
-  return total;
+  return { cashCount: cashCandidates.length, ticketCount: ticketSolutions.length, explained: explainedByFloat };
+}
+
+// レジの表示どうしの食い違い（入力ミスの可能性）を知らせる
+function renderPosSummary(pos, floatAmount) {
+  let sumText = "";
+  let sumOk = false;
+  if (pos.total !== null && pos.cash !== null) {
+    const sum = pos.cash + (pos.qr ?? 0) + (pos.card ?? 0);
+    sumOk = sum === pos.total;
+    sumText = sumOk
+      ? `✓ 内訳（現金＋QR＋クレカ）の合計${formatYen(sum)}が売上総額と一致しています`
+      : `内訳（現金＋QR＋クレカ）の合計${formatYen(sum)}が、売上総額と${formatYen(Math.abs(sum - pos.total))}ずれています。入力を確認してください。`;
+  }
+  let floatText = "";
+  if (pos.drawer !== null && pos.cash !== null && pos.drawer - pos.cash !== floatAmount) {
+    floatText = `レジ金から現金を引いた額（${formatYen(pos.drawer - pos.cash)}）が、釣り銭準備金（${formatYen(floatAmount)}）と合いません。準備金の入力や、レジの入金・出金を確認してください。`;
+  }
+  posSumLine.textContent = sumText;
+  posSumLine.className = sumOk ? "is-ok" : "is-warning";
+  posSumLine.hidden = !sumText;
+  posFloatLine.textContent = floatText;
+  posFloatLine.hidden = !floatText;
+  posSummary.hidden = !sumText && !floatText;
+}
+
+function setCheckState(check, state, text) {
+  check.card.classList.remove("is-pending", "is-match", "is-combination", "is-no-combination");
+  check.card.classList.add(`is-${state}`);
+  check.icon.textContent = state === "match" ? "✓" : state === "pending" ? "–" : "⚠";
+  check.message.textContent = text;
+  check.figures.hidden = state === "pending";
 }
 
 function calculate({ shouldSave = true } = {}) {
@@ -294,23 +405,65 @@ function calculate({ shouldSave = true } = {}) {
   floatTotalElement.textContent = formatYen(floatAmount);
 
   let ticketTotal = 0;
+  let ticketCount = 0;
   tickets.forEach((ticket) => {
     const subtotal = ticket.price * ticket.count;
     ticketTotal += subtotal;
+    ticketCount += ticket.count;
     document.getElementById(`ticket-subtotal-${ticket.id}`).textContent = formatYen(subtotal);
   });
   ticketTotalElement.textContent = formatYen(ticketTotal);
 
-  const difference = salesCash - ticketTotal;
-  const isMatch = difference === 0;
-  differenceElement.textContent = formatYen(Math.abs(difference));
-  const solutionCount = isMatch ? 0 : showSuggestions(difference, cash);
-  resultCard.classList.toggle("is-match", isMatch);
-  resultCard.classList.toggle("is-combination", !isMatch && solutionCount > 0);
-  resultCard.classList.toggle("is-no-combination", !isMatch && solutionCount === 0);
-  resultIcon.textContent = isMatch ? "✓" : "⚠";
-  resultMessage.textContent = isMatch ? "金額が一致しています" : difference > 0 ? `現金が${formatYen(difference)}多い` : `現金が${formatYen(Math.abs(difference))}不足`;
-  suggestionsCard.hidden = isMatch;
+  const pos = getPosState();
+  renderPosSummary(pos, floatAmount);
+
+  // レジと手元の現金：レジ金（未入力なら 準備金＋レジの現金）と、数えた現金
+  const expectedDrawer = pos.drawer !== null ? pos.drawer : pos.cash !== null ? floatAmount + pos.cash : null;
+  const registerDiff = expectedDrawer === null ? null : cashTotal - expectedDrawer;
+  registerExpectedLabel.textContent = pos.drawer !== null ? "レジ金（レジの表示）" : "準備金＋現金（レジの表示）";
+  registerExpectedElement.textContent = expectedDrawer === null ? "未入力" : formatYen(expectedDrawer);
+  registerCountedElement.textContent = formatYen(cashTotal);
+  registerDiffElement.textContent = registerDiff === null ? "—" : formatYen(Math.abs(registerDiff));
+
+  // 売上と当日券：売上現金（数えた額）＋QR＋クレカ と、当日券売上合計
+  const ticketsReady = tickets.some((ticket) => ticket.price > 0);
+  const salesTotal = salesCash + (pos.qr ?? 0) + (pos.card ?? 0);
+  const salesDiff = ticketsReady ? salesTotal - ticketTotal : null;
+  const breakdown = [`売上現金 ${formatYen(salesCash)}`];
+  if (pos.qr !== null) breakdown.push(`QR ${formatYen(pos.qr)}`);
+  if (pos.card !== null) breakdown.push(`クレカ ${formatYen(pos.card)}`);
+  salesBreakdownElement.textContent = breakdown.join(" ＋ ");
+  salesTotalElement.textContent = formatYen(salesTotal);
+  salesTicketsElement.textContent = formatYen(ticketTotal);
+  salesDiffElement.textContent = salesDiff === null ? "—" : formatYen(Math.abs(salesDiff));
+  const itemsDiff = pos.items === null ? null : pos.items - ticketCount;
+  itemsRow.hidden = itemsDiff === null;
+  if (itemsDiff !== null) {
+    itemsValueElement.textContent = `${pos.items.toLocaleString("ja-JP")}点 ／ ${ticketCount.toLocaleString("ja-JP")}枚${itemsDiff === 0 ? "（一致）" : `（${Math.abs(itemsDiff).toLocaleString("ja-JP")}枚ずれ）`}`;
+  }
+
+  const registerFloat = pos.drawer !== null && pos.cash !== null ? pos.drawer - pos.cash : null;
+  const floatGap = registerFloat === null ? 0 : registerFloat - floatAmount;
+  const found = showSuggestions({ registerDiff, salesDiff, cash, itemsDiff, floatGap, registerFloat });
+
+  if (registerDiff === null) {
+    setCheckState(registerCheck, "pending", "レジ金を入力すると照合します");
+  } else if (registerDiff === 0) {
+    setCheckState(registerCheck, "match", "レジと手元の現金が一致しています");
+  } else {
+    setCheckState(registerCheck, found.cashCount > 0 ? "combination" : "no-combination",
+      `手元の現金がレジより${formatYen(Math.abs(registerDiff))}${registerDiff > 0 ? "多い" : "少ない"}`);
+  }
+
+  if (salesDiff === null) {
+    setCheckState(salesCheck, "pending", "当日券の単価を入力すると照合します");
+  } else if (salesDiff === 0) {
+    setCheckState(salesCheck, "match", "売上と当日券が一致しています");
+  } else {
+    setCheckState(salesCheck, found.cashCount + found.ticketCount > 0 || found.explained ? "combination" : "no-combination",
+      `売上が当日券より${formatYen(Math.abs(salesDiff))}${salesDiff > 0 ? "多い" : "少ない"}`);
+  }
+
   if (shouldSave) saveState(cash);
 }
 
@@ -510,7 +663,7 @@ function showToast(message) {
   toastTimer = window.setTimeout(() => { toast.hidden = true; }, TOAST_MS);
 }
 
-/* ---- リセット（枚数だけ／すべて） ---- */
+/* ---- リセット（集計だけ／すべて） ---- */
 
 function clearCashCounts() {
   document.querySelectorAll("[data-cash]").forEach((input) => { input.value = ""; });
@@ -518,6 +671,7 @@ function clearCashCounts() {
 
 function resetCounts() {
   clearCashCounts();
+  clearPosInputs();
   tickets.forEach((ticket) => { ticket.count = 0; });
   renderTickets();
   calculate();
@@ -525,6 +679,7 @@ function resetCounts() {
 
 function resetAll() {
   clearCashCounts();
+  clearPosInputs();
   floatInput.value = "";
   tickets = [newTicket()];
   renderTickets();
@@ -595,7 +750,8 @@ function hasAnyInput() {
   const cash = getCashState();
   return getFloatAmount() > 0
     || CASH_DENOMINATIONS.some((denomination) => cash[denomination] > 0)
-    || tickets.some((ticket) => ticket.name.trim() || ticket.price > 0 || ticket.count > 0);
+    || tickets.some((ticket) => ticket.name.trim() || ticket.price > 0 || ticket.count > 0)
+    || POS_FIELDS.some((key) => posInputs[key].value !== "");
 }
 
 const isStandalone = () => window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true;
@@ -655,6 +811,7 @@ function appliedMessage(settings) {
 
 function applyPreset(settings) {
   clearCashCounts();
+  clearPosInputs();
   floatInput.value = settings.float > 0 ? String(settings.float) : "";
   tickets = settings.tickets.length ? settings.tickets.map(({ name, price }) => newTicket(name, price, 0)) : [newTicket()];
   renderTickets();

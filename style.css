@@ -49,6 +49,9 @@
   --nocombo-bg: #ffe1e1;
   --nocombo-fg: #9b1c1c;
   --icon-ink: #ffffff;
+  --pending-border: #d6d6d6;
+  --pending-bg: #f7f7f7;
+  --pending-fg: #5c5c5c;
   --sugg-border: #cfcfcf;
   --sugg-bg: #f9f9f9;
   --item-border: #d6d6d6;
@@ -119,6 +122,9 @@
     --nocombo-bg: #4b2020;
     --nocombo-fg: #ffadad;
     --icon-ink: #1a1a1a;
+    --pending-border: #4a4a4a;
+    --pending-bg: #2a2a2a;
+    --pending-fg: #c2c2c2;
     --sugg-border: #474747;
     --sugg-bg: #292929;
     --item-border: #4c4c4c;
@@ -347,23 +353,43 @@ input:focus { border-color: var(--field-focus-border); background: var(--field-f
 .field-label { color: var(--muted); font-size: 10px; font-weight: 700; }
 .ticket-fields .times { padding-bottom: 13px; color: var(--faint); text-align: center; }
 
-.result-card {
-  margin-top: 12px;
-  padding: 22px 20px;
+/* レジの表示（レジの画面の数字を2列で入力） */
+.pos-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 10px; padding: 14px 16px 16px; }
+.pos-field { display: grid; gap: 5px; min-width: 0; }
+.field-wrap.items::after { content: "点"; }
+.pos-summary { display: grid; gap: 4px; padding: 11px 16px 13px; border-top: 1px solid var(--line); background: var(--band); font-size: 12px; font-weight: 700; line-height: 1.6; }
+.pos-summary[hidden], .pos-summary p[hidden] { display: none; }
+.pos-summary .is-ok { color: var(--match-fg); }
+.pos-summary .is-warning { color: var(--nocombo-fg); }
+
+/* 照合結果（レジと手元の現金／売上と当日券） */
+.results { margin-top: 24px; }
+.results-heading { margin: 0 2px 8px; color: var(--muted); font-size: 11px; font-weight: 800; letter-spacing: .08em; }
+.check-grid { display: grid; gap: 12px; }
+.check-card {
+  min-width: 0;
+  padding: 18px 18px 16px;
   border: 2px solid transparent;
   border-radius: 20px;
   transition: background-color .2s ease, border-color .2s ease;
 }
-.result-card.is-match { border-color: var(--match-border); background: var(--match-bg); color: var(--match-fg); }
-.result-card.is-combination { border-color: var(--combo-border); background: var(--combo-bg); color: var(--combo-fg); }
-.result-card.is-no-combination { border-color: var(--nocombo-border); background: var(--nocombo-bg); color: var(--nocombo-fg); }
-.result-label { display: block; margin-bottom: 11px; font-size: 11px; font-weight: 800; letter-spacing: .08em; }
+.check-card.is-pending { border-color: var(--pending-border); background: var(--pending-bg); color: var(--pending-fg); }
+.check-card.is-match { border-color: var(--match-border); background: var(--match-bg); color: var(--match-fg); }
+.check-card.is-combination { border-color: var(--combo-border); background: var(--combo-bg); color: var(--combo-fg); }
+.check-card.is-no-combination { border-color: var(--nocombo-border); background: var(--nocombo-bg); color: var(--nocombo-fg); }
+.check-title { margin-bottom: 10px; font-size: 11px; font-weight: 800; letter-spacing: .08em; }
 .result-message-row { display: flex; align-items: center; gap: 11px; }
 .result-icon { display: grid; place-items: center; width: 31px; height: 31px; flex: 0 0 31px; border-radius: 50%; background: currentColor; font-size: 17px; font-weight: 900; }
 .result-icon-glyph { color: var(--icon-ink); }
-.result-message-row strong { font-size: clamp(19px, 5.5vw, 26px); line-height: 1.35; letter-spacing: -.03em; }
-.result-card p { margin-top: 12px; padding-top: 12px; border-top: 1px solid currentColor; border-color: color-mix(in srgb, currentColor 20%, transparent); font-size: 13px; }
-.result-card p span { font-weight: 800; }
+.result-message-row strong { min-width: 0; font-size: clamp(18px, 5vw, 22px); line-height: 1.35; letter-spacing: -.03em; }
+.check-card.is-pending .result-message-row strong { font-size: 15px; letter-spacing: 0; }
+.check-figures { display: grid; gap: 6px; margin: 14px 0 0; padding-top: 12px; border-top: 1px solid color-mix(in srgb, currentColor 20%, transparent); }
+.check-figures[hidden], .check-figures div[hidden] { display: none; }
+.check-figures div { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; font-size: 13px; }
+.check-figures dt { min-width: 0; }
+.check-figures dt small { display: block; margin-top: 1px; font-size: 10px; font-weight: 500; opacity: .8; }
+.check-figures dd { margin: 0; font-weight: 800; white-space: nowrap; }
+.check-figures .is-diff { font-size: 14px; }
 
 .suggestions-card { margin-top: 12px; padding: 20px; border: 1px solid var(--sugg-border); border-radius: 20px; background: var(--sugg-bg); box-shadow: var(--shadow); counter-reset: suggestion; }
 .suggestions-card[hidden], .suggestion-group[hidden], .suggestions-empty[hidden] { display: none; }
@@ -484,6 +510,7 @@ input:focus { border-color: var(--field-focus-border); background: var(--field-f
   }
   .card { border-radius: 24px; }
   .sheet-scrim { place-items: center; }
+  .check-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
 }
 
 @media (max-width: 365px) {
@@ -498,6 +525,8 @@ input:focus { border-color: var(--field-focus-border); background: var(--field-f
   .cash-row { margin-left: 12px; margin-right: 12px; gap: 6px; }
   .float-row { padding-left: 12px; padding-right: 12px; gap: 6px; }
   .ticket-rows { padding-left: 12px; padding-right: 12px; }
+  .pos-grid, .pos-summary { padding-left: 12px; padding-right: 12px; }
+  .check-card { padding-left: 14px; padding-right: 14px; }
   .stepper { grid-template-columns: 42px minmax(0, 1fr) 42px; gap: 4px; }
   .step-button { width: 42px; }
   .denomination { font-size: 14px; }
