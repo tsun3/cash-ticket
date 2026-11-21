@@ -17,7 +17,17 @@
     <link rel="stylesheet" href="style.css">
   </head>
   <body>
-    <main class="app-shell">
+    <nav class="tally-bar" aria-label="集計の切り替え">
+      <div class="tally-bar-inner">
+        <div id="tally-tabs" class="tally-tabs" role="tablist" aria-label="集計"></div>
+        <button id="tally-add-button" class="tally-icon-button" type="button" aria-label="集計を追加" aria-haspopup="dialog">＋</button>
+        <button id="menu-button" class="tally-icon-button" type="button" aria-label="メニュー" aria-haspopup="dialog">
+          <svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true" focusable="false"><path d="M3 5.5h14M3 10h14M3 14.5h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+    </nav>
+
+    <main id="tally-panel" class="app-shell" role="tabpanel">
       <header class="app-header">
         <div>
           <p class="eyebrow">EVENT CLOSE</p>
@@ -163,14 +173,6 @@
         <p id="suggestions-empty" class="suggestions-empty" hidden></p>
       </section>
 
-      <section class="share-row" aria-labelledby="share-heading">
-        <h2 id="share-heading">設定の共有</h2>
-        <div class="share-actions">
-          <button id="share-open-button" class="share-button" type="button" aria-haspopup="dialog">URLを作る</button>
-          <button id="import-open-button" class="share-button" type="button" aria-haspopup="dialog">URLから読み込む</button>
-        </div>
-      </section>
-
       <footer class="privacy-note" aria-labelledby="privacy-heading">
         <h2 id="privacy-heading">データの取り扱い</h2>
         <ul>
@@ -178,7 +180,7 @@
           <li>アプリが入力内容を外部のサーバーへ送信することはありません。通信するのはアプリ本体を読み込むときだけです。</li>
           <li>共有URLに含まれるのは券種・単価・釣り銭準備金だけです。枚数や集計結果は含まれません。</li>
           <li>開発者を含め、第三者が集計データを見たり利用したりすることはありません。アクセス解析や広告のプログラムも使っていません。</li>
-          <li>「すべてリセット」するか、ブラウザのデータを消去すると、端末からも削除されます。</li>
+          <li>「すべてリセット」や集計の削除をするか、ブラウザのデータを消去すると、端末からも削除されます。</li>
         </ul>
       </footer>
     </main>
@@ -235,11 +237,12 @@
     <div id="preset-sheet" class="sheet-scrim" hidden>
       <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="preset-sheet-title" aria-describedby="preset-sheet-desc">
         <h2 id="preset-sheet-title">共有された設定を読み込みますか？</h2>
-        <p id="preset-sheet-desc" class="sheet-desc">今の券種・単価・釣り銭準備金が次の内容に置き換わり、入力した枚数やレジの金額はすべて消えます。</p>
+        <p id="preset-sheet-desc" class="sheet-desc">今の入力を残したまま、新しい集計に読み込めます。この集計を置き換えると、入力した枚数やレジの金額は消えます。</p>
         <ul id="preset-preview" class="preset-preview"></ul>
         <div class="sheet-actions">
-          <button id="preset-apply-button" class="sheet-button sheet-primary" type="button">読み込む</button>
-          <button id="preset-keep-button" class="sheet-button sheet-cancel" type="button">今の入力のまま使う</button>
+          <button id="preset-new-button" class="sheet-button sheet-primary" type="button">新しい集計に読み込む</button>
+          <button id="preset-apply-button" class="sheet-button sheet-secondary" type="button">この集計を置き換える</button>
+          <button id="preset-keep-button" class="sheet-button sheet-cancel" type="button">読み込まない</button>
         </div>
       </div>
     </div>
@@ -252,6 +255,66 @@
         <div class="sheet-actions">
           <button id="remove-ticket-confirm-button" class="sheet-button sheet-danger" type="button">削除する</button>
           <button id="remove-ticket-cancel-button" class="sheet-button sheet-cancel" type="button">キャンセル</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="add-tally-sheet" class="sheet-scrim" hidden>
+      <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="add-tally-title" aria-describedby="add-tally-desc">
+        <h2 id="add-tally-title">集計を追加</h2>
+        <p id="add-tally-desc" class="sheet-desc">新しい集計を作って、そちらに切り替えます。今の集計はそのまま残ります。</p>
+        <div class="sheet-actions">
+          <button id="add-copy-button" class="sheet-button sheet-primary" type="button">
+            <span id="add-copy-label" class="sheet-button-title">今の集計の設定をコピーして作る</span>
+            <span>券種・単価・釣り銭準備金をコピーします（枚数とレジの金額はコピーしません）</span>
+          </button>
+          <button id="add-blank-button" class="sheet-button sheet-secondary" type="button">空の集計を作る</button>
+          <button id="add-cancel-button" class="sheet-button sheet-cancel" type="button">キャンセル</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="menu-sheet" class="sheet-scrim" hidden>
+      <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="menu-sheet-title" aria-describedby="menu-current">
+        <h2 id="menu-sheet-title">メニュー</h2>
+        <p id="menu-current" class="sheet-desc">表示中：集計1</p>
+        <p class="menu-group-title">この集計</p>
+        <div class="menu-row">
+          <button id="rename-open-button" class="sheet-button sheet-secondary is-compact" type="button" aria-haspopup="dialog">名前を変える</button>
+          <button id="delete-tally-open-button" class="sheet-button sheet-secondary is-compact is-danger-text" type="button" aria-haspopup="dialog">この集計を削除</button>
+        </div>
+        <p id="delete-tally-note" class="sheet-note" hidden>集計が1つのときは削除できません。中身を消すときは「リセット」を使ってください。</p>
+        <p class="menu-group-title">設定の共有（券種・単価・釣り銭準備金）</p>
+        <div class="menu-row">
+          <button id="share-open-button" class="sheet-button sheet-secondary is-compact" type="button" aria-haspopup="dialog">共有URLを作る</button>
+          <button id="import-open-button" class="sheet-button sheet-secondary is-compact" type="button" aria-haspopup="dialog">URLから読み込む</button>
+        </div>
+        <div class="sheet-actions">
+          <button id="menu-close-button" class="sheet-button sheet-cancel" type="button">閉じる</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="rename-sheet" class="sheet-scrim is-top" hidden>
+      <form id="rename-form" class="sheet" role="dialog" aria-modal="true" aria-labelledby="rename-title" novalidate>
+        <h2 id="rename-title">名前を変える</h2>
+        <label class="sheet-field-label" for="rename-input">集計の名前</label>
+        <input id="rename-input" class="text-field" type="text" maxlength="20" autocomplete="off" enterkeyhint="done">
+        <p class="sheet-note">例：1日目、レジA、昼の部</p>
+        <div class="sheet-actions">
+          <button class="sheet-button sheet-primary" type="submit">保存する</button>
+          <button id="rename-cancel-button" class="sheet-button sheet-cancel" type="button">キャンセル</button>
+        </div>
+      </form>
+    </div>
+
+    <div id="delete-tally-sheet" class="sheet-scrim" hidden>
+      <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="delete-tally-title" aria-describedby="delete-tally-desc">
+        <h2 id="delete-tally-title">この集計を削除しますか？</h2>
+        <p id="delete-tally-desc" class="sheet-desc">この集計の枚数・券種・レジの金額がすべて消えます。元には戻せません。ほかの集計は残ります。</p>
+        <div class="sheet-actions">
+          <button id="delete-tally-confirm-button" class="sheet-button sheet-danger" type="button">削除する</button>
+          <button id="delete-tally-cancel-button" class="sheet-button sheet-cancel" type="button">キャンセル</button>
         </div>
       </div>
     </div>

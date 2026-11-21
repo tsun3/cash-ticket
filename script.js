@@ -3,7 +3,11 @@
 const CASH_DENOMINATIONS = [10000, 5000, 1000, 500, 100, 50, 10, 5, 1];
 // レジの表示：売上総額・点数・現金（売上現金）・QR・クレカ・レジ金（準備金を含む）
 const POS_FIELDS = ["total", "items", "cash", "qr", "card", "drawer"];
+// 集計（タブ）ごとのデータ。以前の版の1つだけのデータ（STORAGE_KEY）は「集計1」として引き継ぐ
+const TALLY_STORE_KEY = "event-cash-ticket-tallies-v1";
 const STORAGE_KEY = "event-cash-ticket-counter-v1";
+const MAX_TALLIES = 20;
+const MAX_TALLY_NAME_LENGTH = 20;
 const HANDLED_PRESETS_KEY = "event-cash-ticket-preset-handled-v1";
 const LEGACY_PRESET_MEMORY_KEY = "event-cash-ticket-preset-v1";
 const MAX_HANDLED_PRESETS = 20;
@@ -89,8 +93,33 @@ const importError = document.getElementById("import-error");
 const importCancelButton = document.getElementById("import-cancel-button");
 const presetSheet = document.getElementById("preset-sheet");
 const presetPreview = document.getElementById("preset-preview");
+const presetNewButton = document.getElementById("preset-new-button");
 const presetApplyButton = document.getElementById("preset-apply-button");
 const presetKeepButton = document.getElementById("preset-keep-button");
+const resetSheetDesc = document.getElementById("reset-sheet-desc");
+const tallyTabs = document.getElementById("tally-tabs");
+const tallyPanel = document.getElementById("tally-panel");
+const tallyAddButton = document.getElementById("tally-add-button");
+const menuButton = document.getElementById("menu-button");
+const addTallySheet = document.getElementById("add-tally-sheet");
+const addCopyButton = document.getElementById("add-copy-button");
+const addCopyLabel = document.getElementById("add-copy-label");
+const addBlankButton = document.getElementById("add-blank-button");
+const addCancelButton = document.getElementById("add-cancel-button");
+const menuSheet = document.getElementById("menu-sheet");
+const menuCurrent = document.getElementById("menu-current");
+const renameOpenButton = document.getElementById("rename-open-button");
+const deleteTallyOpenButton = document.getElementById("delete-tally-open-button");
+const deleteTallyNote = document.getElementById("delete-tally-note");
+const menuCloseButton = document.getElementById("menu-close-button");
+const renameSheet = document.getElementById("rename-sheet");
+const renameForm = document.getElementById("rename-form");
+const renameInput = document.getElementById("rename-input");
+const renameCancelButton = document.getElementById("rename-cancel-button");
+const deleteTallySheet = document.getElementById("delete-tally-sheet");
+const deleteTallyTitle = document.getElementById("delete-tally-title");
+const deleteTallyConfirmButton = document.getElementById("delete-tally-confirm-button");
+const deleteTallyCancelButton = document.getElementById("delete-tally-cancel-button");
 const toast = document.getElementById("toast");
 const updateBanner = document.getElementById("update-banner");
 const updateButton = document.getElementById("update-button");
@@ -184,40 +213,86 @@ function clearPosInputs() {
   POS_FIELDS.forEach((key) => { posInputs[key].value = ""; });
 }
 
-function saveState(cash = getCashState()) {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({
-      cash,
-      float: getFloatAmount(),
-      tickets: tickets.map(({ name, price, count }) => ({ name, price, count })),
-      pos: getPosState(),
-    }));
-  } catch (_) { /* 保存不可でも計算は継続 */ }
+/* ---- 集計（タブ）の保存と読み込み ----
+   store = { version: 1, activeId, tallies: [{ id, name, data: { cash, float, tickets, pos } }] }
+   画面に出ているのは activeId の集計だけで、入力のたびにその集計の data を書き換えて保存する。 */
+
+let store = null;
+
+const activeTally = () => store.tallies.find((tally) => tally.id === store.activeId) || store.tallies[0];
+const newTallyId = () => `t${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+const cleanTallyName = (name, fallback) => String(name ?? "").trim().slice(0, MAX_TALLY_NAME_LENGTH) || fallback;
+
+function nextTallyName() {
+  const names = new Set(store.tallies.map((tally) => tally.name));
+  let number = 1;
+  while (names.has(`集計${number}`)) number += 1;
+  return `集計${number}`;
 }
 
-function restoreState() {
-  try {
-    const state = JSON.parse(localStorage.getItem(STORAGE_KEY));
-    if (state && typeof state === "object") {
-      CASH_DENOMINATIONS.forEach((denomination) => {
-        const value = safeNumber(state.cash?.[denomination]);
-        document.getElementById(`cash-${denomination}`).value = value || "";
-      });
-      floatInput.value = safeNumber(state.float) || "";
-      POS_FIELDS.forEach((key) => {
-        const value = state.pos?.[key];
-        posInputs[key].value = value === null || value === undefined || value === "" ? "" : String(safeNumber(value));
-      });
-      if (Array.isArray(state.tickets)) {
-        tickets = state.tickets.map((ticket) => newTicket(String(ticket.name || ""), ticket.price, ticket.count));
-      } else if (state.tickets && typeof state.tickets === "object") {
-        tickets = Object.values(state.tickets).map((ticket, index) => newTicket(index === 0 ? "A当日券" : index === 1 ? "B当日券" : "", ticket.price, ticket.count));
-      }
-    }
-  } catch (_) {
-    try { localStorage.removeItem(STORAGE_KEY); } catch (_) { /* 何もしない */ }
+function persistStore() {
+  try { localStorage.setItem(TALLY_STORE_KEY, JSON.stringify(store)); } catch (_) { /* 保存不可でも計算は継続 */ }
+}
+
+function readFormData(cash = getCashState()) {
+  return {
+    cash,
+    float: getFloatAmount(),
+    tickets: tickets.map(({ name, price, count }) => ({ name, price, count })),
+    pos: getPosState(),
+  };
+}
+
+function saveState(cash = getCashState()) {
+  activeTally().data = readFormData(cash);
+  persistStore();
+}
+
+function loadTallyIntoForm(data) {
+  const state = data && typeof data === "object" ? data : {};
+  CASH_DENOMINATIONS.forEach((denomination) => {
+    document.getElementById(`cash-${denomination}`).value = safeNumber(state.cash?.[denomination]) || "";
+  });
+  floatInput.value = safeNumber(state.float) || "";
+  POS_FIELDS.forEach((key) => {
+    const value = state.pos?.[key];
+    posInputs[key].value = value === null || value === undefined || value === "" ? "" : String(safeNumber(value));
+  });
+  if (Array.isArray(state.tickets)) {
+    tickets = state.tickets.map((ticket) => newTicket(String(ticket?.name || ""), ticket?.price, ticket?.count));
+  } else if (state.tickets && typeof state.tickets === "object") {
+    // ごく初期の版の形式（A当日券・B当日券）
+    tickets = Object.values(state.tickets).map((ticket, index) => newTicket(index === 0 ? "A当日券" : index === 1 ? "B当日券" : "", ticket?.price, ticket?.count));
+  } else {
+    tickets = [];
   }
   if (tickets.length === 0) tickets = [newTicket()];
+  renderTickets();
+}
+
+function readStore() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(TALLY_STORE_KEY));
+    if (saved && Array.isArray(saved.tallies)) {
+      const tallies = saved.tallies
+        .filter((tally) => tally && typeof tally.id === "string")
+        .slice(0, MAX_TALLIES)
+        .map((tally, index) => ({
+          id: tally.id,
+          name: cleanTallyName(tally.name, `集計${index + 1}`),
+          data: tally.data && typeof tally.data === "object" ? tally.data : {},
+        }));
+      if (tallies.length > 0) {
+        const activeId = tallies.some((tally) => tally.id === saved.activeId) ? saved.activeId : tallies[0].id;
+        return { version: 1, activeId, tallies };
+      }
+    }
+  } catch (_) { /* 読めなければ作り直す */ }
+  // 以前の版（集計が1つだけ）のデータは「集計1」として引き継ぐ
+  let legacy = null;
+  try { legacy = JSON.parse(localStorage.getItem(STORAGE_KEY)); } catch (_) { legacy = null; }
+  const first = { id: newTallyId(), name: "集計1", data: legacy && typeof legacy === "object" ? legacy : {} };
+  return { version: 1, activeId: first.id, tallies: [first] };
 }
 
 function greatestCommonDivisor(a, b) {
@@ -472,8 +547,13 @@ function normalizeNumberInput(input) {
 }
 
 createCashRows();
-restoreState();
-renderTickets();
+store = readStore();
+try {
+  // 新しい形式で保存できたときだけ、以前の版のデータを消す
+  localStorage.setItem(TALLY_STORE_KEY, JSON.stringify(store));
+  localStorage.removeItem(STORAGE_KEY);
+} catch (_) { /* 保存不可でも計算は継続 */ }
+loadTallyIntoForm(activeTally().data);
 calculate({ shouldSave: false });
 
 document.addEventListener("input", (event) => {
@@ -605,10 +685,14 @@ let activeSheet = null;
 let activeSheetOptions = {};
 let sheetReturnFocus = null;
 
+// options.returnFocus: 閉じたあとにフォーカスを戻す先（メニューから開いたシートはメニューボタンへ）
 function openSheet(sheet, options = {}) {
   if (activeSheet) closeSheet({ restoreFocus: false });
   const focused = document.activeElement;
-  sheetReturnFocus = focused instanceof HTMLElement && focused !== document.body ? focused : null;
+  sheetReturnFocus = options.returnFocus || (focused instanceof HTMLElement && focused !== document.body ? focused : null);
+  // 出ているお知らせがシートのボタンに重ならないように消す
+  window.clearTimeout(toastTimer);
+  toast.hidden = true;
   activeSheet = sheet;
   activeSheetOptions = options;
   sheet.hidden = false;
@@ -683,10 +767,10 @@ function resetAll() {
   floatInput.value = "";
   tickets = [newTicket()];
   renderTickets();
+  // この集計だけを空にして保存する（ほかの集計は残る）。
   // 読み込み済みの共有設定の記録（中身の分からない短い識別子だけ）は残す。
   // 消すと、共有URL付きで起動するホーム画面のアプリで、リセット後に共有設定が戻ってきてしまう
-  try { localStorage.removeItem(STORAGE_KEY); } catch (_) { /* 何もしない */ }
-  calculate({ shouldSave: false });
+  calculate();
 }
 
 function finishReset(reset) {
@@ -696,7 +780,10 @@ function finishReset(reset) {
   resetButton.focus({ preventScroll: true });
 }
 
-resetButton.addEventListener("click", () => openSheet(resetSheet, { focus: resetCountsButton }));
+resetButton.addEventListener("click", () => {
+  resetSheetDesc.textContent = `「${activeTally().name}」の消す範囲を選んでください。ほかの集計は消えません。元には戻せません。`;
+  openSheet(resetSheet, { focus: resetCountsButton });
+});
 resetCountsButton.addEventListener("click", () => finishReset(resetCounts));
 resetAllButton.addEventListener("click", () => finishReset(resetAll));
 resetCancelButton.addEventListener("click", () => closeSheet());
@@ -823,8 +910,9 @@ let pendingPreset = null;
 function openPresetConfirm(settings) {
   pendingPreset = settings;
   renderPresetPreview(presetPreview, settings);
+  presetNewButton.hidden = store.tallies.length >= MAX_TALLIES;
   openSheet(presetSheet, {
-    focus: presetApplyButton,
+    focus: presetNewButton.hidden ? presetApplyButton : presetNewButton,
     onDismiss: () => {
       markPresetHandled(encodePreset(settings));
       pendingPreset = null;
@@ -874,6 +962,17 @@ presetApplyButton.addEventListener("click", () => {
   showToast(appliedMessage(settings));
   window.scrollTo({ top: 0, behavior: "smooth" });
 });
+// 今の集計は残したまま、共有された設定で新しい集計を作る
+presetNewButton.addEventListener("click", () => {
+  const settings = pendingPreset;
+  if (!settings) return;
+  pendingPreset = null;
+  closeSheet({ dismissed: false, restoreFocus: false });
+  const tally = createTally({ settings });
+  if (!tally) return;
+  markPresetHandled(encodePreset(settings));
+  showToast(`「${tally.name}」に共有された設定を読み込みました`);
+});
 presetKeepButton.addEventListener("click", () => closeSheet());
 
 shareOpenButton.addEventListener("click", () => {
@@ -886,7 +985,7 @@ shareOpenButton.addEventListener("click", () => {
   shareUrlElement.textContent = buildPresetUrl(settings);
   shareStatus.textContent = "";
   shareNativeButton.hidden = typeof navigator.share !== "function";
-  openSheet(shareSheet, { focus: shareNativeButton.hidden ? shareCopyButton : shareNativeButton });
+  openSheet(shareSheet, { focus: shareNativeButton.hidden ? shareCopyButton : shareNativeButton, returnFocus: menuButton });
 });
 
 shareNativeButton.addEventListener("click", async () => {
@@ -934,7 +1033,7 @@ importField.placeholder = `${window.location.origin}${window.location.pathname}#
 importOpenButton.addEventListener("click", () => {
   importField.value = "";
   importError.hidden = true;
-  openSheet(importSheet, { focus: importField });
+  openSheet(importSheet, { focus: importField, returnFocus: menuButton });
 });
 
 importForm.addEventListener("submit", (event) => {
@@ -954,6 +1053,149 @@ importForm.addEventListener("submit", (event) => {
 });
 
 importCancelButton.addEventListener("click", () => closeSheet());
+
+/* ---- 集計（タブ）の切り替え・追加・名前・削除 ---- */
+
+function renderTallyTabs() {
+  tallyTabs.innerHTML = store.tallies.map((tally) => {
+    const selected = tally.id === store.activeId;
+    return `<button class="tally-tab" type="button" role="tab" id="tab-${tally.id}" data-tally-id="${tally.id}" aria-selected="${selected}" aria-controls="tally-panel" tabindex="${selected ? 0 : -1}">${escapeHtml(tally.name)}</button>`;
+  }).join("");
+  tallyPanel.setAttribute("aria-labelledby", `tab-${store.activeId}`);
+  tallyAddButton.disabled = store.tallies.length >= MAX_TALLIES;
+  // 選んでいるタブが見えるように、タブの列を横にずらす
+  const tab = document.getElementById(`tab-${store.activeId}`);
+  if (!tab) return;
+  const left = tab.offsetLeft;
+  const right = left + tab.offsetWidth;
+  if (left < tallyTabs.scrollLeft) tallyTabs.scrollLeft = left - 8;
+  else if (right > tallyTabs.scrollLeft + tallyTabs.clientWidth) tallyTabs.scrollLeft = right - tallyTabs.clientWidth + 8;
+}
+
+function showTally(id) {
+  store.activeId = id;
+  loadTallyIntoForm(activeTally().data);
+  calculate({ shouldSave: false });
+  persistStore();
+  renderTallyTabs();
+}
+
+function switchTally(id, { focusTab = false } = {}) {
+  if (!store.tallies.some((tally) => tally.id === id)) return;
+  if (id !== store.activeId) {
+    saveState();
+    showTally(id);
+  }
+  if (focusTab) document.getElementById(`tab-${id}`)?.focus();
+}
+
+// settings があれば、その券種・単価・準備金で作る（枚数とレジの金額は空）
+function createTally({ settings = null } = {}) {
+  if (store.tallies.length >= MAX_TALLIES) {
+    showToast(`集計は${MAX_TALLIES}個まで作れます`);
+    return null;
+  }
+  saveState();
+  const tally = {
+    id: newTallyId(),
+    name: nextTallyName(),
+    data: settings ? { float: settings.float, tickets: settings.tickets.map(({ name, price }) => ({ name, price, count: 0 })) } : {},
+  };
+  store.tallies.push(tally);
+  showTally(tally.id);
+  saveState();
+  window.scrollTo({ top: 0, behavior: "smooth" });
+  return tally;
+}
+
+tallyTabs.addEventListener("click", (event) => {
+  const tab = event.target.closest("[data-tally-id]");
+  if (tab) switchTally(tab.dataset.tallyId);
+});
+
+// ← → Home End でタブを移動する
+tallyTabs.addEventListener("keydown", (event) => {
+  const moves = { ArrowLeft: -1, ArrowRight: 1 };
+  if (!(event.key in moves) && event.key !== "Home" && event.key !== "End") return;
+  event.preventDefault();
+  const count = store.tallies.length;
+  const index = store.tallies.findIndex((tally) => tally.id === store.activeId);
+  const next = event.key === "Home" ? 0 : event.key === "End" ? count - 1 : (index + moves[event.key] + count) % count;
+  switchTally(store.tallies[next].id, { focusTab: true });
+});
+
+tallyAddButton.addEventListener("click", () => {
+  // 今の集計に設定がなければ、コピーするものがないので空の集計をすぐ作る
+  if (!hasSettings(currentSettings())) {
+    const tally = createTally();
+    if (tally) showToast(`「${tally.name}」を作りました`);
+    return;
+  }
+  addCopyLabel.textContent = `「${activeTally().name}」の設定をコピーして作る`;
+  openSheet(addTallySheet, { focus: addCopyButton });
+});
+
+addCopyButton.addEventListener("click", () => {
+  const settings = currentSettings();
+  closeSheet({ dismissed: false, restoreFocus: false });
+  const tally = createTally({ settings });
+  if (tally) showToast(`「${tally.name}」を作りました（券種・単価・準備金をコピー）`);
+});
+
+addBlankButton.addEventListener("click", () => {
+  closeSheet({ dismissed: false, restoreFocus: false });
+  const tally = createTally();
+  if (tally) showToast(`「${tally.name}」を作りました`);
+});
+
+addCancelButton.addEventListener("click", () => closeSheet());
+
+menuButton.addEventListener("click", () => {
+  menuCurrent.textContent = `表示中：${activeTally().name}`;
+  const onlyOne = store.tallies.length <= 1;
+  deleteTallyOpenButton.disabled = onlyOne;
+  deleteTallyNote.hidden = !onlyOne;
+  openSheet(menuSheet, { focus: renameOpenButton });
+});
+
+menuCloseButton.addEventListener("click", () => closeSheet());
+
+renameOpenButton.addEventListener("click", () => {
+  renameInput.value = activeTally().name;
+  openSheet(renameSheet, { focus: renameInput, returnFocus: menuButton });
+  renameInput.select();
+});
+
+renameForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const tally = activeTally();
+  tally.name = cleanTallyName(renameInput.value, tally.name);
+  persistStore();
+  renderTallyTabs();
+  closeSheet({ dismissed: false });
+  showToast(`名前を「${tally.name}」にしました`);
+});
+
+renameCancelButton.addEventListener("click", () => closeSheet());
+
+deleteTallyOpenButton.addEventListener("click", () => {
+  if (store.tallies.length <= 1) return;
+  deleteTallyTitle.textContent = `「${activeTally().name}」を削除しますか？`;
+  openSheet(deleteTallySheet, { focus: deleteTallyCancelButton, returnFocus: menuButton });
+});
+
+deleteTallyConfirmButton.addEventListener("click", () => {
+  if (store.tallies.length <= 1) return;
+  const index = store.tallies.findIndex((tally) => tally.id === store.activeId);
+  const [removed] = store.tallies.splice(index, 1);
+  closeSheet({ dismissed: false });
+  showTally(store.tallies[Math.max(0, index - 1)].id);
+  showToast(`「${removed.name}」を削除しました`);
+});
+
+deleteTallyCancelButton.addEventListener("click", () => closeSheet());
+
+renderTallyTabs();
 
 // 以前の版が共有設定の中身をそのまま記録していたキーを消す
 try { localStorage.removeItem(LEGACY_PRESET_MEMORY_KEY); } catch (_) { /* 何もしない */ }
