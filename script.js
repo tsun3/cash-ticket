@@ -102,10 +102,17 @@ const tallyPanel = document.getElementById("tally-panel");
 const tallyAddButton = document.getElementById("tally-add-button");
 const menuButton = document.getElementById("menu-button");
 const addTallySheet = document.getElementById("add-tally-sheet");
-const addCopyButton = document.getElementById("add-copy-button");
+const addTallyForm = document.getElementById("add-tally-form");
+const addTallyTitle = document.getElementById("add-tally-title");
+const addTallyDesc = document.getElementById("add-tally-desc");
+const addTallyName = document.getElementById("add-tally-name");
+const addTallyError = document.getElementById("add-tally-error");
+const addCopyOption = document.getElementById("add-copy-option");
+const addCopyCheck = document.getElementById("add-copy-check");
 const addCopyLabel = document.getElementById("add-copy-label");
-const addBlankButton = document.getElementById("add-blank-button");
+const addCreateButton = document.getElementById("add-create-button");
 const addCancelButton = document.getElementById("add-cancel-button");
+const renameError = document.getElementById("rename-error");
 const menuSheet = document.getElementById("menu-sheet");
 const menuCurrent = document.getElementById("menu-current");
 const renameOpenButton = document.getElementById("rename-open-button");
@@ -558,7 +565,8 @@ calculate({ shouldSave: false });
 
 document.addEventListener("input", (event) => {
   const input = event.target;
-  if (!(input instanceof HTMLInputElement)) return;
+  // シート（名前の入力など）の欄は集計の入力ではないので、計算し直さない
+  if (!(input instanceof HTMLInputElement) || input.closest(".sheet-scrim")) return;
   if (input.type === "number") normalizeNumberInput(input);
   if (input.dataset.ticketId) {
     const ticket = tickets.find((item) => item.id === input.dataset.ticketId);
@@ -962,16 +970,13 @@ presetApplyButton.addEventListener("click", () => {
   showToast(appliedMessage(settings));
   window.scrollTo({ top: 0, behavior: "smooth" });
 });
-// 今の集計は残したまま、共有された設定で新しい集計を作る
+// 今の集計は残したまま、共有された設定で新しい集計を作る（名前をつけてから作る）
 presetNewButton.addEventListener("click", () => {
   const settings = pendingPreset;
   if (!settings) return;
   pendingPreset = null;
   closeSheet({ dismissed: false, restoreFocus: false });
-  const tally = createTally({ settings });
-  if (!tally) return;
-  markPresetHandled(encodePreset(settings));
-  showToast(`「${tally.name}」に共有された設定を読み込みました`);
+  openAddTally({ presetSettings: settings });
 });
 presetKeepButton.addEventListener("click", () => closeSheet());
 
@@ -1107,8 +1112,8 @@ function switchTally(id, { focusTab = false } = {}) {
   if (focusTab) document.getElementById(`tab-${id}`)?.focus();
 }
 
-// settings があれば、その券種・単価・準備金で作る（枚数とレジの金額は空）
-function createTally({ settings = null } = {}) {
+// name をつけて作る。settings があれば、その券種・単価・準備金で作る（枚数とレジの金額は空）
+function createTally({ name, settings = null } = {}) {
   if (store.tallies.length >= MAX_TALLIES) {
     showToast(`集計は${MAX_TALLIES}個まで作れます`);
     return null;
@@ -1116,7 +1121,7 @@ function createTally({ settings = null } = {}) {
   saveState();
   const tally = {
     id: newTallyId(),
-    name: nextTallyName(),
+    name: cleanTallyName(name, nextTallyName()),
     data: settings ? { float: settings.float, tickets: settings.tickets.map(({ name, price }) => ({ name, price, count: 0 })) } : {},
   };
   store.tallies.push(tally);
@@ -1309,30 +1314,79 @@ tallyTabs.addEventListener("keydown", (event) => {
   switchTally(store.tallies[next].id, { focusTab: true });
 });
 
-tallyAddButton.addEventListener("click", () => {
-  // 今の集計に設定がなければ、コピーするものがないので空の集計をすぐ作る
-  if (!hasSettings(currentSettings())) {
-    const tally = createTally();
-    if (tally) showToast(`「${tally.name}」を作りました`);
+/* 集計の追加：名前をつけてから作る（同じ名前・空の名前では作らない） */
+
+// 名前に問題があれば、その説明を返す（exceptId は名前を変える集計自身）
+function tallyNameProblem(name, exceptId = null) {
+  if (!name) return "名前を入力してください。";
+  if (store.tallies.some((tally) => tally.id !== exceptId && tally.name === name)) return `「${name}」はすでにあります。別の名前にしてください。`;
+  return "";
+}
+
+// presetSettings があるときは、共有された設定で作る（コピーの選択は出さない）
+let pendingAddPreset = null;
+
+function openAddTally({ presetSettings = null } = {}) {
+  if (store.tallies.length >= MAX_TALLIES) {
+    showToast(`集計は${MAX_TALLIES}個まで作れます`);
     return;
   }
-  addCopyLabel.textContent = `「${activeTally().name}」の設定をコピーして作る`;
-  openSheet(addTallySheet, { focus: addCopyButton });
+  pendingAddPreset = presetSettings;
+  const canCopy = !presetSettings && hasSettings(currentSettings());
+  addTallyTitle.textContent = presetSettings ? "共有された設定で集計を作る" : "集計を追加";
+  addTallyDesc.textContent = presetSettings
+    ? "名前をつけて、共有された券種・単価・釣り銭準備金の集計を作ります。今の集計はそのまま残ります。"
+    : "名前をつけて新しい集計を作り、そちらに切り替えます。今の集計はそのまま残ります。";
+  addCopyOption.hidden = !canCopy;
+  addCopyCheck.checked = canCopy;
+  addCopyLabel.textContent = `「${activeTally().name}」の設定をコピーする`;
+  addTallyName.value = "";
+  addTallyError.hidden = true;
+  addCreateButton.disabled = true;
+  openSheet(addTallySheet, {
+    focus: addTallyName,
+    onDismiss: () => {
+      // 共有URLから開いて作らずに閉じたときも、同じリンクで何度も聞き直さない
+      if (pendingAddPreset) markPresetHandled(encodePreset(pendingAddPreset));
+      pendingAddPreset = null;
+    },
+  });
+}
+
+addTallyName.addEventListener("input", () => {
+  const name = cleanTallyName(addTallyName.value, "");
+  const problem = name ? tallyNameProblem(name) : "";
+  addTallyError.textContent = problem;
+  addTallyError.hidden = !problem;
+  addCreateButton.disabled = !name || Boolean(problem);
 });
 
-addCopyButton.addEventListener("click", () => {
-  const settings = currentSettings();
+addTallyForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const name = cleanTallyName(addTallyName.value, "");
+  const problem = tallyNameProblem(name);
+  if (problem) {
+    addTallyError.textContent = problem;
+    addTallyError.hidden = false;
+    addTallyName.focus();
+    return;
+  }
+  const presetSettings = pendingAddPreset;
+  // コピーする設定は、新しい集計に切り替える前に読み取る
+  const settings = presetSettings || (!addCopyOption.hidden && addCopyCheck.checked ? currentSettings() : null);
+  pendingAddPreset = null;
   closeSheet({ dismissed: false, restoreFocus: false });
-  const tally = createTally({ settings });
-  if (tally) showToast(`「${tally.name}」を作りました（券種・単価・準備金をコピー）`);
+  const tally = createTally({ name, settings });
+  if (!tally) return;
+  if (presetSettings) {
+    markPresetHandled(encodePreset(presetSettings));
+    showToast(`「${tally.name}」に共有された設定を読み込みました`);
+  } else {
+    showToast(settings ? `「${tally.name}」を作りました（券種・単価・準備金をコピー）` : `「${tally.name}」を作りました`);
+  }
 });
 
-addBlankButton.addEventListener("click", () => {
-  closeSheet({ dismissed: false, restoreFocus: false });
-  const tally = createTally();
-  if (tally) showToast(`「${tally.name}」を作りました`);
-});
-
+tallyAddButton.addEventListener("click", () => openAddTally());
 addCancelButton.addEventListener("click", () => closeSheet());
 
 menuButton.addEventListener("click", () => {
@@ -1347,6 +1401,7 @@ menuCloseButton.addEventListener("click", () => closeSheet());
 
 renameOpenButton.addEventListener("click", () => {
   renameInput.value = activeTally().name;
+  renameError.hidden = true;
   openSheet(renameSheet, { focus: renameInput, returnFocus: menuButton });
   renameInput.select();
 });
@@ -1354,7 +1409,15 @@ renameOpenButton.addEventListener("click", () => {
 renameForm.addEventListener("submit", (event) => {
   event.preventDefault();
   const tally = activeTally();
-  tally.name = cleanTallyName(renameInput.value, tally.name);
+  const name = cleanTallyName(renameInput.value, "");
+  const problem = tallyNameProblem(name, tally.id);
+  if (problem) {
+    renameError.textContent = problem;
+    renameError.hidden = false;
+    renameInput.focus();
+    return;
+  }
+  tally.name = name;
   persistStore();
   renderTallyTabs();
   closeSheet({ dismissed: false });

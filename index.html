@@ -259,19 +259,25 @@
       </div>
     </div>
 
-    <div id="add-tally-sheet" class="sheet-scrim" hidden>
-      <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="add-tally-title" aria-describedby="add-tally-desc">
+    <div id="add-tally-sheet" class="sheet-scrim is-top" hidden>
+      <form id="add-tally-form" class="sheet" role="dialog" aria-modal="true" aria-labelledby="add-tally-title" aria-describedby="add-tally-desc" novalidate>
         <h2 id="add-tally-title">集計を追加</h2>
-        <p id="add-tally-desc" class="sheet-desc">新しい集計を作って、そちらに切り替えます。今の集計はそのまま残ります。</p>
+        <p id="add-tally-desc" class="sheet-desc">名前をつけて新しい集計を作り、そちらに切り替えます。今の集計はそのまま残ります。</p>
+        <label class="sheet-field-label" for="add-tally-name">集計の名前</label>
+        <input id="add-tally-name" class="text-field" type="text" maxlength="20" autocomplete="off" enterkeyhint="done" placeholder="例：受付、2日目、レジA" aria-describedby="add-tally-error">
+        <p id="add-tally-error" class="sheet-error" role="alert" hidden></p>
+        <label id="add-copy-option" class="check-option">
+          <input id="add-copy-check" type="checkbox" checked>
+          <span>
+            <span id="add-copy-label">今の集計の設定をコピーする</span>
+            <small>券種・単価・釣り銭準備金をコピーします（枚数とレジの金額はコピーしません）</small>
+          </span>
+        </label>
         <div class="sheet-actions">
-          <button id="add-copy-button" class="sheet-button sheet-primary" type="button">
-            <span id="add-copy-label" class="sheet-button-title">今の集計の設定をコピーして作る</span>
-            <span>券種・単価・釣り銭準備金をコピーします（枚数とレジの金額はコピーしません）</span>
-          </button>
-          <button id="add-blank-button" class="sheet-button sheet-secondary" type="button">空の集計を作る</button>
+          <button id="add-create-button" class="sheet-button sheet-primary" type="submit" disabled>作成する</button>
           <button id="add-cancel-button" class="sheet-button sheet-cancel" type="button">キャンセル</button>
         </div>
-      </div>
+      </form>
     </div>
 
     <div id="menu-sheet" class="sheet-scrim" hidden>
@@ -305,7 +311,8 @@
       <form id="rename-form" class="sheet" role="dialog" aria-modal="true" aria-labelledby="rename-title" novalidate>
         <h2 id="rename-title">名前を変える</h2>
         <label class="sheet-field-label" for="rename-input">集計の名前</label>
-        <input id="rename-input" class="text-field" type="text" maxlength="20" autocomplete="off" enterkeyhint="done">
+        <input id="rename-input" class="text-field" type="text" maxlength="20" autocomplete="off" enterkeyhint="done" aria-describedby="rename-error">
+        <p id="rename-error" class="sheet-error" role="alert" hidden></p>
         <p class="sheet-note">例：1日目、レジA、昼の部</p>
         <div class="sheet-actions">
           <button class="sheet-button sheet-primary" type="submit">保存する</button>
