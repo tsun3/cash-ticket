@@ -820,7 +820,9 @@ button.menu-item:active { background: var(--menu-press); }
   user-select: none;
 }
 .numbers-key.is-func { background: var(--calc-func-bg); font-size: 14px; font-weight: 800; }
-.numbers-key.is-back { font-size: 22px; font-weight: 600; }
+/* ⌫ は記号だけだと気づきにくいので、「1文字消す」と添える */
+.numbers-key.is-back { display: grid; align-content: center; justify-items: center; gap: 2px; font-size: 22px; font-weight: 600; line-height: 1; }
+.numbers-key.is-back small { color: var(--muted); font-size: 10px; font-weight: 800; letter-spacing: .02em; }
 .numbers-key.is-add { grid-row: 3 / span 2; grid-column: 4; border-color: var(--glass-active-border); background: var(--step-plus-bg); color: var(--step-plus-fg); font-size: 18px; font-weight: 800; box-shadow: inset 0 1px 0 var(--glass-active-sheen), 0 4px 12px var(--glass-active-shadow); }
 .numbers-key:active { background: var(--calc-key-active); transform: scale(.95); }
 .numbers-key.is-add:active { background: var(--glass-active-solid); }
