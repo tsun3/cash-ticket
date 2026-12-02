@@ -1700,6 +1700,11 @@ const numbersList = document.getElementById("numbers-list");
 const numbersEmpty = document.getElementById("numbers-empty");
 const numbersClearButton = document.getElementById("numbers-clear-button");
 const numbersCloseButton = document.getElementById("numbers-close-button");
+const numbersScroll = document.getElementById("numbers-scroll");
+const numbersKeypad = document.getElementById("numbers-keypad");
+const numbersAddButton = document.getElementById("numbers-add-button");
+const numbersKeyboardButton = document.getElementById("numbers-keyboard-button");
+const numbersKeyboardLabel = document.getElementById("numbers-keyboard-label");
 const defaultNumbersMessage = numbersMessage.textContent;
 // 数字の部分を数として比べる（00155 < 00576 < 01125。先頭の0はそのまま残す）
 const numberCollator = new Intl.Collator("ja", { numeric: true });
@@ -1728,6 +1733,7 @@ function saveTicketNumbers() {
 function setNumbersMessage(text, tone = "") {
   numbersMessage.textContent = text;
   numbersMessage.className = `numbers-message${tone ? ` is-${tone}` : ""}`;
+  if (!numbersSheet.hidden) keepNumbersKeypadInView();
 }
 
 // highlight に入っている番号（いま追加したもの）を色付けして、見える位置までスクロールする
@@ -1740,7 +1746,7 @@ function renderTicketNumbers(highlight = [], duplicates = []) {
   numbersTotal.innerHTML = `${count.toLocaleString("ja-JP")}<small>枚</small>`;
   numbersRange.textContent = count ? `${ticketNumbers[0]} 〜 ${ticketNumbers[count - 1]}` : "まだ番号がありません";
   numbersEmpty.hidden = count > 0;
-  numbersClearButton.hidden = count === 0;
+  numbersClearButton.disabled = count === 0;
   numbersCopyButton.disabled = count === 0;
   numbersList.innerHTML = ticketNumbers.map((value, index) => {
     const state = duplicates.includes(value) ? " is-duplicate" : highlight.includes(value) ? " is-new" : "";
@@ -1769,18 +1775,26 @@ function showNumbersAlert(duplicates) {
   const unique = [...new Set(duplicates)];
   const place = (value) => `${value}（${ticketNumbers.indexOf(value) + 1}番目）`;
   numbersAlertText.textContent = unique.length === 1
-    ? `${place(unique[0])}はすでに入っています。重複しているので追加していません。`
-    : `重複が${unique.length}件あります：${unique.slice(0, 5).map(place).join("、")}${unique.length > 5 ? " など" : ""}。重複しているので追加していません。`;
+    ? `${place(unique[0])}はすでに入っています。追加していません。`
+    : `重複が${unique.length}件：${unique.slice(0, 3).map(place).join("、")}${unique.length > 3 ? " など" : ""}はすでに入っています。追加していません。`;
   numbersAlert.hidden = false;
   numbersAlert.classList.remove("is-shake");
   numbersAlert.getBoundingClientRect();
   numbersAlert.classList.add("is-shake");
   if (navigator.vibrate) navigator.vibrate([30, 40, 30]);
+  keepNumbersKeypadInView();
+}
+
+// とても低い画面で警告や長いお知らせが入りきらないときは、シートを下までスクロールして
+// テンキーと入力欄が見える位置のままにする（収まれば、ブラウザが自動で上に戻す）
+function keepNumbersKeypadInView() {
+  const overflow = numbersForm.scrollHeight - numbersForm.clientHeight;
+  if (overflow > 0) numbersForm.scrollTop = overflow;
 }
 
 numbersAlertClose.addEventListener("click", () => {
   hideNumbersAlert();
-  numbersInput.focus();
+  numbersForm.focus({ preventScroll: true });
 });
 
 // 改行・スペース・カンマで区切って、まとめて追加する。全角の数字は半角にそろえる
@@ -1818,13 +1832,101 @@ function addTicketNumbers(text) {
   return { accepted, invalid };
 }
 
+// 「追加」：テンキーの右下のキー、または Enter キー。
+// フォーカスは動かさない（端末のキーボードで打っているときは、そのまま次の番号を打てる）
 numbersForm.addEventListener("submit", (event) => {
   event.preventDefault();
   const { accepted, invalid } = addTicketNumbers(numbersInput.value);
   // 使えない文字だけだったときは、直せるように入力を残す
   if (accepted.length > 0 || invalid.length === 0) numbersInput.value = "";
+});
+
+// テンキーで打つ。番号の長さの上限を超えるときは打たない
+function typeTicketNumber(text) {
+  if (numbersInput.value.length + text.length > MAX_NUMBER_LENGTH) {
+    setNumbersMessage(`番号は${MAX_NUMBER_LENGTH}文字までです。`, "warning");
+    return;
+  }
+  numbersInput.value += text;
+}
+
+const backspaceTicketNumber = () => { numbersInput.value = Array.from(numbersInput.value).slice(0, -1).join(""); };
+
+// 「貼り付け」：コピーした番号（改行・スペース・カンマ区切り）をまとめて追加する。
+// 読み取れない環境では、入力欄を長押しして貼り付ける方法を案内する
+async function pasteTicketNumbers() {
+  let text;
+  try {
+    text = await navigator.clipboard.readText();
+  } catch (_) {
+    setNumbersMessage("ここでは「貼り付け」キーが使えません。入力欄を長押しして「ペースト」を選んでください。", "warning");
+    return;
+  }
+  if (!text || !text.trim()) {
+    setNumbersMessage("コピーした番号がありません。番号をコピーしてから押してください。", "warning");
+    return;
+  }
+  addTicketNumbers(text);
+}
+
+// マウスで押してもフォーカスを動かさない（入力欄にいれば、そのまま打ち続けて Enter で追加できる）
+numbersKeypad.addEventListener("mousedown", (event) => {
+  if (event.target instanceof Element && event.target.closest("button")) event.preventDefault();
+});
+
+numbersKeypad.addEventListener("click", (event) => {
+  const key = event.target instanceof Element ? event.target.closest("[data-num-key]") : null;
+  if (!key) return;
+  const name = key.dataset.numKey;
+  if (name === "back") backspaceTicketNumber();
+  else if (name === "clear") numbersInput.value = "";
+  else if (name === "paste") pasteTicketNumbers();
+  else typeTicketNumber(name);
+});
+
+// パソコンのキーボード：入力欄の外にいるときも、数字・英字・Backspace・Enter で打てるようにする
+numbersForm.addEventListener("keydown", (event) => {
+  if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
+  const target = event.target instanceof Element ? event.target : null;
+  if (target === numbersInput) return;
+  // ボタンの上の Enter・スペースは、そのボタンを押す
+  if (target && target.closest("button") && (event.key === "Enter" || event.key === " ")) return;
+  if (event.key.length === 1 && /^[0-9A-Za-z-]$/.test(event.key)) {
+    event.preventDefault();
+    typeTicketNumber(event.key);
+  } else if (event.key === "Backspace") {
+    event.preventDefault();
+    backspaceTicketNumber();
+  } else if (event.key === "Enter") {
+    event.preventDefault();
+    numbersAddButton.click();
+  }
+});
+
+// 「ABC」：英字の入った番号のときだけ、端末のキーボードを出す。キーボードを閉じるとテンキーに戻る
+function setNumbersKeyboard(on) {
+  numbersInput.setAttribute("inputmode", on ? "text" : "none");
+  numbersKeyboardButton.setAttribute("aria-pressed", String(on));
+  numbersKeyboardButton.setAttribute("aria-label", on ? "テンキーに戻す" : "英字も入れる（端末のキーボードで入力）");
+  numbersKeyboardLabel.textContent = on ? "123" : "ABC";
+}
+
+const numbersKeyboardOpen = () => numbersInput.getAttribute("inputmode") === "text" && document.activeElement === numbersInput;
+let numbersKeyboardWasOpen = false;
+// タップした時点で入力欄からフォーカスが外れるので、押す前の状態を覚えておく
+numbersKeyboardButton.addEventListener("pointerdown", () => { numbersKeyboardWasOpen = numbersKeyboardOpen(); });
+numbersKeyboardButton.addEventListener("click", () => {
+  const wasOpen = numbersKeyboardWasOpen || numbersKeyboardOpen();
+  numbersKeyboardWasOpen = false;
+  if (wasOpen) {
+    setNumbersKeyboard(false);
+    numbersForm.focus({ preventScroll: true });
+    return;
+  }
+  setNumbersKeyboard(true);
   numbersInput.focus();
 });
+numbersInput.addEventListener("blur", () => setNumbersKeyboard(false));
 
 // 複数の番号を貼り付けたときは、区切りを残したまままとめて追加する
 numbersInput.addEventListener("paste", (event) => {
@@ -1861,7 +1963,7 @@ function disarmNumbersClear() {
 numbersClearButton.addEventListener("click", () => {
   if (!numbersClearButton.classList.contains("is-armed")) {
     numbersClearButton.classList.add("is-armed");
-    numbersClearButton.textContent = "もう一度押すと、すべて消します";
+    numbersClearButton.textContent = "もう一度で消去";
     numbersClearTimer = window.setTimeout(disarmNumbersClear, 3000);
     return;
   }
@@ -1876,10 +1978,17 @@ numbersClearButton.addEventListener("click", () => {
 numbersOpenButton.addEventListener("click", () => {
   disarmNumbersClear();
   hideNumbersAlert();
+  setNumbersKeyboard(false);
   setNumbersMessage(defaultNumbersMessage);
   renderTicketNumbers();
-  openSheet(numbersSheet, { focus: numbersInput, returnFocus: menuButton });
+  // 指で使う端末では、画面のキーボードを出さない（テンキーで打つ）。マウスの端末では入力欄から打てるようにする
+  const finePointer = window.matchMedia && window.matchMedia("(hover: hover) and (pointer: fine)").matches;
+  openSheet(numbersSheet, { focus: finePointer ? numbersInput : numbersForm, returnFocus: menuButton });
+  numbersScroll.scrollTop = 0;
 });
+
+// iPhone の Safari で、キーを押している間の見た目（:active）を出すため
+document.addEventListener("touchstart", () => {}, { passive: true });
 
 numbersCloseButton.addEventListener("click", () => closeSheet());
 

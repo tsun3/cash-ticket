@@ -346,23 +346,12 @@
       </div>
     </div>
 
-    <div id="numbers-sheet" class="sheet-scrim is-top" hidden>
-      <form id="numbers-form" class="sheet glass-sheet" role="dialog" aria-modal="true" aria-labelledby="numbers-title" aria-describedby="numbers-desc" novalidate>
+    <div id="numbers-sheet" class="sheet-scrim" hidden>
+      <form id="numbers-form" class="sheet glass-sheet numbers-sheet" role="dialog" aria-modal="true" aria-labelledby="numbers-title" aria-describedby="numbers-desc" tabindex="-1" novalidate>
         <div class="glass-head">
           <h2 id="numbers-title">チケット番号を並べる</h2>
-          <p id="numbers-desc" class="glass-sub">打ち込んだ番号を、小さい順に並べます。</p>
+          <p id="numbers-desc" class="glass-sub">番号を打って「追加」で、小さい順に並びます。</p>
           <button id="numbers-close-button" class="sheet-x" type="button" aria-label="チケット番号を並べるを閉じる">×</button>
-        </div>
-        <label class="sheet-field-label" for="numbers-input">番号</label>
-        <div class="numbers-entry">
-          <input id="numbers-input" class="text-field" type="text" inputmode="numeric" autocomplete="off" enterkeyhint="enter" placeholder="例：00155" aria-describedby="numbers-message">
-          <button id="numbers-add-button" class="sheet-button sheet-primary is-compact" type="submit">追加</button>
-        </div>
-        <p id="numbers-message" class="numbers-message" role="status">1つずつ追加するほか、改行・スペース・カンマで区切ってまとめて貼り付けることもできます。</p>
-        <div id="numbers-alert" class="numbers-alert" role="alert" hidden>
-          <span class="numbers-alert-icon" aria-hidden="true"><span>!</span></span>
-          <p id="numbers-alert-text"></p>
-          <button id="numbers-alert-close" class="numbers-alert-close" type="button" aria-label="警告を閉じる">×</button>
         </div>
         <div class="numbers-summary">
           <div class="numbers-total">
@@ -370,11 +359,43 @@
             <strong id="numbers-total" aria-live="polite">0<small>枚</small></strong>
             <span id="numbers-range" class="numbers-range">まだ番号がありません</span>
           </div>
-          <button id="numbers-copy-button" class="calc-copy" type="button">並べてコピー</button>
+          <div class="numbers-summary-actions">
+            <button id="numbers-copy-button" class="calc-copy" type="button">並べてコピー</button>
+            <button id="numbers-clear-button" class="numbers-clear" type="button">すべて消す</button>
+          </div>
         </div>
-        <ol id="numbers-list" class="numbers-list"></ol>
-        <p id="numbers-empty" class="numbers-empty">まだ番号がありません。</p>
-        <button id="numbers-clear-button" class="calc-log-clear" type="button" hidden>すべて消す</button>
+        <div id="numbers-scroll" class="numbers-scroll">
+          <ol id="numbers-list" class="numbers-list" aria-label="並べた番号"></ol>
+          <p id="numbers-empty" class="numbers-empty">まだ番号がありません。</p>
+        </div>
+        <div id="numbers-alert" class="numbers-alert" role="alert" hidden>
+          <span class="numbers-alert-icon" aria-hidden="true"><span>!</span></span>
+          <p id="numbers-alert-text"></p>
+          <button id="numbers-alert-close" class="numbers-alert-close" type="button" aria-label="警告を閉じる">×</button>
+        </div>
+        <p id="numbers-message" class="numbers-message" role="status">コピーした番号は「貼り付け」でまとめて追加できます。</p>
+        <div class="numbers-entry">
+          <input id="numbers-input" class="text-field numbers-field" type="text" inputmode="none" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="enter" placeholder="例：00155" aria-label="番号" aria-describedby="numbers-message">
+          <button id="numbers-keyboard-button" class="numbers-mode" type="button" aria-pressed="false" aria-label="英字も入れる（端末のキーボードで入力）"><span id="numbers-keyboard-label" aria-hidden="true">ABC</span><small aria-hidden="true">キーボード</small></button>
+        </div>
+        <!-- 画面のキーボードの代わりのテンキー。「追加」はいちばん押しやすい右下に大きく置く -->
+        <div id="numbers-keypad" class="numbers-keypad">
+          <button class="numbers-key" type="button" data-num-key="1">1</button>
+          <button class="numbers-key" type="button" data-num-key="2">2</button>
+          <button class="numbers-key" type="button" data-num-key="3">3</button>
+          <button class="numbers-key is-func" type="button" data-num-key="paste" aria-label="コピーした番号を貼り付けて追加">貼り付け</button>
+          <button class="numbers-key" type="button" data-num-key="4">4</button>
+          <button class="numbers-key" type="button" data-num-key="5">5</button>
+          <button class="numbers-key" type="button" data-num-key="6">6</button>
+          <button class="numbers-key is-func" type="button" data-num-key="clear" aria-label="入力中の番号を消す">クリア</button>
+          <button class="numbers-key" type="button" data-num-key="7">7</button>
+          <button class="numbers-key" type="button" data-num-key="8">8</button>
+          <button class="numbers-key" type="button" data-num-key="9">9</button>
+          <button id="numbers-add-button" class="numbers-key is-add" type="submit">追加</button>
+          <button class="numbers-key" type="button" data-num-key="00">00</button>
+          <button class="numbers-key" type="button" data-num-key="0">0</button>
+          <button class="numbers-key is-func is-back" type="button" data-num-key="back" aria-label="1文字消す">⌫</button>
+        </div>
       </form>
     </div>
 
