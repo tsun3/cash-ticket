@@ -1504,6 +1504,50 @@ try { localStorage.removeItem(LEGACY_PRESET_MEMORY_KEY); } catch (_) { /* 何も
 window.addEventListener("hashchange", handlePresetFromLocation);
 handlePresetFromLocation();
 
+/* ---- スイッチの操作（iPhone のように、押すとつまみがガラスのレンズになり、左右に滑らせても切り替わる） ----
+   タップは今までどおり click で切り替える。滑らせたときは離した向きで決め、そのあとに届く click は無視する */
+
+let switchPress = null;
+
+document.addEventListener("pointerdown", (event) => {
+  const element = event.target instanceof Element ? event.target.closest(".switch") : null;
+  if (!element || (event.pointerType === "mouse" && event.button !== 0)) return;
+  switchPress = { element, pointerId: event.pointerId, startX: event.clientX, initial: element.getAttribute("aria-checked") === "true", slid: null };
+  element.classList.add("is-pressed");
+  try { element.setPointerCapture(event.pointerId); } catch (_) { /* すでに離れている */ }
+});
+
+document.addEventListener("pointermove", (event) => {
+  if (!switchPress || event.pointerId !== switchPress.pointerId) return;
+  const dx = event.clientX - switchPress.startX;
+  if (Math.abs(dx) < 6) return;
+  switchPress.slid = dx > 0;
+  switchPress.element.dataset.preview = switchPress.slid ? "on" : "off";
+});
+
+function endSwitchPress(event, cancelled) {
+  if (!switchPress || event.pointerId !== switchPress.pointerId) return;
+  const { element, initial, slid } = switchPress;
+  switchPress = null;
+  element.classList.remove("is-pressed");
+  delete element.dataset.preview;
+  if (slid === null) return;
+  if (!cancelled && slid !== initial) element.click();
+  // 滑らせたあとに届く本来の click では切り替えない（届かなかったときのため、少しで解除する）
+  element.dataset.suppressClick = "1";
+  window.setTimeout(() => { delete element.dataset.suppressClick; }, 500);
+}
+
+document.addEventListener("pointerup", (event) => endSwitchPress(event, false));
+document.addEventListener("pointercancel", (event) => endSwitchPress(event, true));
+document.addEventListener("click", (event) => {
+  const element = event.target instanceof Element ? event.target.closest(".switch") : null;
+  if (!element || !element.dataset.suppressClick) return;
+  delete element.dataset.suppressClick;
+  event.stopImmediatePropagation();
+  event.preventDefault();
+}, true);
+
 /* ---- レジの表示の設定（表示・非表示と、≡ のドラッグで並べ替え） ---- */
 
 const posSettingsButton = document.getElementById("pos-settings-button");
@@ -1646,7 +1690,11 @@ const numbersSheet = document.getElementById("numbers-sheet");
 const numbersForm = document.getElementById("numbers-form");
 const numbersInput = document.getElementById("numbers-input");
 const numbersMessage = document.getElementById("numbers-message");
-const numbersCount = document.getElementById("numbers-count");
+const numbersTotal = document.getElementById("numbers-total");
+const numbersRange = document.getElementById("numbers-range");
+const numbersAlert = document.getElementById("numbers-alert");
+const numbersAlertText = document.getElementById("numbers-alert-text");
+const numbersAlertClose = document.getElementById("numbers-alert-close");
 const numbersCopyButton = document.getElementById("numbers-copy-button");
 const numbersList = document.getElementById("numbers-list");
 const numbersEmpty = document.getElementById("numbers-empty");
@@ -1683,26 +1731,57 @@ function setNumbersMessage(text, tone = "") {
 }
 
 // highlight に入っている番号（いま追加したもの）を色付けして、見える位置までスクロールする
-function renderTicketNumbers(highlight = []) {
+const numbersTotalText = () => `合計${ticketNumbers.length.toLocaleString("ja-JP")}枚`;
+
+// highlight：いま追加した番号（緑）。duplicates：重複して入れようとした番号（赤）。
+// 色を付けた番号が見える位置までスクロールし、少ししたら色を戻す（重複の赤は長めに残す）
+function renderTicketNumbers(highlight = [], duplicates = []) {
   const count = ticketNumbers.length;
-  numbersCount.innerHTML = count
-    ? `${count.toLocaleString("ja-JP")}件 <span>${escapeHtml(ticketNumbers[0])} 〜 ${escapeHtml(ticketNumbers[count - 1])}</span>`
-    : "0件";
+  numbersTotal.innerHTML = `${count.toLocaleString("ja-JP")}<small>枚</small>`;
+  numbersRange.textContent = count ? `${ticketNumbers[0]} 〜 ${ticketNumbers[count - 1]}` : "まだ番号がありません";
   numbersEmpty.hidden = count > 0;
   numbersClearButton.hidden = count === 0;
   numbersCopyButton.disabled = count === 0;
-  numbersList.innerHTML = ticketNumbers.map((value, index) => `
-    <li class="numbers-item${highlight.includes(value) ? " is-new" : ""}">
+  numbersList.innerHTML = ticketNumbers.map((value, index) => {
+    const state = duplicates.includes(value) ? " is-duplicate" : highlight.includes(value) ? " is-new" : "";
+    return `
+    <li class="numbers-item${state}">
       <span class="numbers-index">${index + 1}</span>
       <span class="numbers-value">${escapeHtml(value)}</span>
       <button class="numbers-remove" type="button" data-remove-number="${index}" aria-label="${escapeHtml(value)}を消す">×</button>
-    </li>`).join("");
-  const added = numbersList.querySelector(".is-new");
-  if (added) {
-    added.scrollIntoView({ block: "nearest" });
+    </li>`;
+  }).join("");
+  const marked = numbersList.querySelector(".is-duplicate") || numbersList.querySelector(".is-new");
+  if (marked) {
+    marked.scrollIntoView({ block: "nearest" });
     window.setTimeout(() => numbersList.querySelectorAll(".is-new").forEach((element) => element.classList.remove("is-new")), 1600);
+    window.setTimeout(() => numbersList.querySelectorAll(".is-duplicate").forEach((element) => element.classList.remove("is-duplicate")), 4000);
   }
 }
+
+function hideNumbersAlert() {
+  numbersAlert.hidden = true;
+  numbersAlertText.textContent = "";
+}
+
+// 重複を、一覧の何番目にあるかと一緒に警告する（閉じるか、次に重複なく追加するまで残す）
+function showNumbersAlert(duplicates) {
+  const unique = [...new Set(duplicates)];
+  const place = (value) => `${value}（${ticketNumbers.indexOf(value) + 1}番目）`;
+  numbersAlertText.textContent = unique.length === 1
+    ? `${place(unique[0])}はすでに入っています。重複しているので追加していません。`
+    : `重複が${unique.length}件あります：${unique.slice(0, 5).map(place).join("、")}${unique.length > 5 ? " など" : ""}。重複しているので追加していません。`;
+  numbersAlert.hidden = false;
+  numbersAlert.classList.remove("is-shake");
+  numbersAlert.getBoundingClientRect();
+  numbersAlert.classList.add("is-shake");
+  if (navigator.vibrate) navigator.vibrate([30, 40, 30]);
+}
+
+numbersAlertClose.addEventListener("click", () => {
+  hideNumbersAlert();
+  numbersInput.focus();
+});
 
 // 改行・スペース・カンマで区切って、まとめて追加する。全角の数字は半角にそろえる
 function addTicketNumbers(text) {
@@ -1722,17 +1801,19 @@ function addTicketNumbers(text) {
   const accepted = added.slice(0, Math.max(0, MAX_NUMBERS - ticketNumbers.length));
   ticketNumbers = sortTicketNumbers([...ticketNumbers, ...accepted]);
   saveTicketNumbers();
-  renderTicketNumbers(accepted);
+  renderTicketNumbers(accepted, duplicates);
+  // 重複は目立つ警告で知らせる。重複なく追加できたら、前の警告は消す
+  if (duplicates.length) showNumbersAlert(duplicates);
+  else if (accepted.length) hideNumbersAlert();
   const listText = (items) => `${items.slice(0, 3).join("、")}${items.length > 3 ? " など" : ""}`;
   const notes = [];
-  if (duplicates.length) notes.push(`${listText(duplicates)} はすでに入っています`);
   if (invalid.length) notes.push(`${listText(invalid)} は番号として使えません`);
   if (added.length > accepted.length) notes.push(`入れられるのは${MAX_NUMBERS.toLocaleString("ja-JP")}件までです`);
   if (accepted.length === 0) {
-    setNumbersMessage(`${notes.join("。")}。`, "warning");
+    setNumbersMessage(notes.length ? `${notes.join("。")}。` : `追加した番号はありません（${numbersTotalText()}）`, notes.length || duplicates.length ? "warning" : "");
   } else {
-    const head = accepted.length === 1 ? `${accepted[0]} を追加しました` : `${accepted.length}件を追加しました`;
-    setNumbersMessage(notes.length ? `${head}（${notes.join("。")}）` : head, notes.length ? "warning" : "ok");
+    const head = `${accepted.length === 1 ? `${accepted[0]} を追加しました` : `${accepted.length}件を追加しました`}（${numbersTotalText()}）`;
+    setNumbersMessage(notes.length ? `${head}。${notes.join("。")}。` : head, notes.length || duplicates.length ? "warning" : "ok");
   }
   return { accepted, invalid };
 }
@@ -1760,7 +1841,7 @@ numbersList.addEventListener("click", (event) => {
   ticketNumbers = ticketNumbers.filter((item) => item !== value);
   saveTicketNumbers();
   renderTicketNumbers();
-  setNumbersMessage(`${value} を消しました`);
+  setNumbersMessage(`${value} を消しました（${numbersTotalText()}）`);
 });
 
 // 改行で区切って、小さい順にコピーする
@@ -1788,11 +1869,13 @@ numbersClearButton.addEventListener("click", () => {
   ticketNumbers = [];
   saveTicketNumbers();
   renderTicketNumbers();
+  hideNumbersAlert();
   setNumbersMessage("すべて消しました");
 });
 
 numbersOpenButton.addEventListener("click", () => {
   disarmNumbersClear();
+  hideNumbersAlert();
   setNumbersMessage(defaultNumbersMessage);
   renderTicketNumbers();
   openSheet(numbersSheet, { focus: numbersInput, returnFocus: menuButton });

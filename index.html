@@ -359,8 +359,17 @@
           <button id="numbers-add-button" class="sheet-button sheet-primary is-compact" type="submit">追加</button>
         </div>
         <p id="numbers-message" class="numbers-message" role="status">1つずつ追加するほか、改行・スペース・カンマで区切ってまとめて貼り付けることもできます。</p>
+        <div id="numbers-alert" class="numbers-alert" role="alert" hidden>
+          <span class="numbers-alert-icon" aria-hidden="true"><span>!</span></span>
+          <p id="numbers-alert-text"></p>
+          <button id="numbers-alert-close" class="numbers-alert-close" type="button" aria-label="警告を閉じる">×</button>
+        </div>
         <div class="numbers-summary">
-          <p id="numbers-count" class="numbers-count">0件</p>
+          <div class="numbers-total">
+            <span class="numbers-total-label">合計</span>
+            <strong id="numbers-total" aria-live="polite">0<small>枚</small></strong>
+            <span id="numbers-range" class="numbers-range">まだ番号がありません</span>
+          </div>
           <button id="numbers-copy-button" class="calc-copy" type="button">並べてコピー</button>
         </div>
         <ol id="numbers-list" class="numbers-list"></ol>
