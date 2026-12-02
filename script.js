@@ -1056,20 +1056,38 @@ importCancelButton.addEventListener("click", () => closeSheet());
 
 /* ---- 集計（タブ）の切り替え・追加・名前・削除 ---- */
 
-function renderTallyTabs() {
+// 横にスクロールできるとき、続きがある側の端をふわっと消す
+function updateTabFades() {
+  const max = tallyTabs.scrollWidth - tallyTabs.clientWidth;
+  tallyTabs.classList.toggle("fade-left", tallyTabs.scrollLeft > 2);
+  tallyTabs.classList.toggle("fade-right", tallyTabs.scrollLeft < max - 2);
+}
+
+// reveal: 選んでいるタブが見えるように、タブの列を横にずらす（並べ替えのあとはずらさない）
+function renderTallyTabs({ reveal = true } = {}) {
   tallyTabs.innerHTML = store.tallies.map((tally) => {
     const selected = tally.id === store.activeId;
     return `<button class="tally-tab" type="button" role="tab" id="tab-${tally.id}" data-tally-id="${tally.id}" aria-selected="${selected}" aria-controls="tally-panel" tabindex="${selected ? 0 : -1}">${escapeHtml(tally.name)}</button>`;
   }).join("");
   tallyPanel.setAttribute("aria-labelledby", `tab-${store.activeId}`);
   tallyAddButton.disabled = store.tallies.length >= MAX_TALLIES;
-  // 選んでいるタブが見えるように、タブの列を横にずらす
   const tab = document.getElementById(`tab-${store.activeId}`);
-  if (!tab) return;
-  const left = tab.offsetLeft;
-  const right = left + tab.offsetWidth;
-  if (left < tallyTabs.scrollLeft) tallyTabs.scrollLeft = left - 8;
-  else if (right > tallyTabs.scrollLeft + tallyTabs.clientWidth) tallyTabs.scrollLeft = right - tallyTabs.clientWidth + 8;
+  if (reveal && tab) {
+    const left = tab.offsetLeft;
+    const right = left + tab.offsetWidth;
+    if (left < tallyTabs.scrollLeft) tallyTabs.scrollLeft = left - 8;
+    else if (right > tallyTabs.scrollLeft + tallyTabs.clientWidth) tallyTabs.scrollLeft = right - tallyTabs.clientWidth + 8;
+  }
+  updateTabFades();
+}
+
+function moveTally(fromIndex, toIndex) {
+  if (fromIndex === toIndex || toIndex < 0 || toIndex >= store.tallies.length) return false;
+  const [moved] = store.tallies.splice(fromIndex, 1);
+  store.tallies.splice(toIndex, 0, moved);
+  persistStore();
+  renderTallyTabs({ reveal: false });
+  return true;
 }
 
 function showTally(id) {
@@ -1109,12 +1127,179 @@ function createTally({ settings = null } = {}) {
 }
 
 tallyTabs.addEventListener("click", (event) => {
+  // 長押しで並べ替えたあとに続けて届くクリックでは、切り替えない
+  if (suppressTabClick) {
+    suppressTabClick = false;
+    return;
+  }
   const tab = event.target.closest("[data-tally-id]");
   if (tab) switchTally(tab.dataset.tallyId);
 });
 
-// ← → Home End でタブを移動する
+/* ---- タブの並べ替え：長押しして持ち上げ、左右に動かして離す ----
+   指・ペンは長押しで、マウスは押したまま少し動かすと始まる。
+   長押しの前に指が動いたときは、タブの列や画面のスクロールとして扱う。 */
+
+const LONG_PRESS_MS = 420;
+const DRAG_SLOP = 8;
+const AUTO_SCROLL_EDGE = 32;
+let pressState = null;
+let dragState = null;
+let suppressTabClick = false;
+
+function cancelPress() {
+  if (pressState) window.clearTimeout(pressState.timer);
+  pressState = null;
+}
+
+function startDrag() {
+  if (!pressState) return;
+  const { tab, pointerId, x } = pressState;
+  pressState = null;
+  const tabs = [...tallyTabs.querySelectorAll(".tally-tab")];
+  const fromIndex = tabs.indexOf(tab);
+  if (fromIndex < 0) return;
+  const gap = parseFloat(getComputedStyle(tallyTabs).columnGap) || 0;
+  dragState = {
+    tab,
+    pointerId,
+    tabs,
+    fromIndex,
+    toIndex: fromIndex,
+    startX: x,
+    lastX: x,
+    startScroll: tallyTabs.scrollLeft,
+    contentWidth: tallyTabs.scrollWidth,
+    shift: tab.offsetWidth + gap,
+    centers: tabs.map((item) => item.offsetLeft + item.offsetWidth / 2),
+    frame: 0,
+  };
+  try { tab.setPointerCapture(pointerId); } catch (_) { /* すでに離れている */ }
+  tallyTabs.classList.add("is-dragging");
+  tab.classList.add("is-lifted");
+  if (navigator.vibrate) navigator.vibrate(8);
+  updateDrag();
+  dragState.frame = window.requestAnimationFrame(autoScrollStep);
+}
+
+function updateDrag() {
+  const drag = dragState;
+  if (!drag) return;
+  const minDx = -drag.tab.offsetLeft;
+  const maxDx = drag.contentWidth - drag.tab.offsetLeft - drag.tab.offsetWidth;
+  const dx = Math.min(maxDx, Math.max(minDx, drag.lastX - drag.startX + tallyTabs.scrollLeft - drag.startScroll));
+  drag.tab.style.transform = `translateX(${dx}px) scale(1.06)`;
+  // 持ち上げたタブの中心より左にあるタブの数が、離したときの位置
+  const center = drag.centers[drag.fromIndex] + dx;
+  drag.toIndex = drag.centers.filter((value, index) => index !== drag.fromIndex && value < center).length;
+  drag.tabs.forEach((item, index) => {
+    if (index === drag.fromIndex) return;
+    let offset = 0;
+    if (drag.fromIndex < drag.toIndex && index > drag.fromIndex && index <= drag.toIndex) offset = -drag.shift;
+    if (drag.fromIndex > drag.toIndex && index >= drag.toIndex && index < drag.fromIndex) offset = drag.shift;
+    item.style.transform = offset ? `translateX(${offset}px)` : "";
+  });
+}
+
+// 端まで持っていくと、タブの列を自動でスクロールする
+function autoScrollStep() {
+  const drag = dragState;
+  if (!drag) return;
+  const rect = tallyTabs.getBoundingClientRect();
+  let delta = 0;
+  if (drag.lastX < rect.left + AUTO_SCROLL_EDGE) delta = -Math.ceil((rect.left + AUTO_SCROLL_EDGE - drag.lastX) / 4);
+  else if (drag.lastX > rect.right - AUTO_SCROLL_EDGE) delta = Math.ceil((drag.lastX - rect.right + AUTO_SCROLL_EDGE) / 4);
+  if (delta) {
+    const before = tallyTabs.scrollLeft;
+    tallyTabs.scrollLeft += delta;
+    if (tallyTabs.scrollLeft !== before) updateDrag();
+  }
+  drag.frame = window.requestAnimationFrame(autoScrollStep);
+}
+
+function endDrag(commit) {
+  const drag = dragState;
+  if (!drag) return;
+  window.cancelAnimationFrame(drag.frame);
+  dragState = null;
+  tallyTabs.classList.remove("is-dragging");
+  suppressTabClick = true;
+  const id = drag.tab.dataset.tallyId;
+  const releasedLeft = drag.tab.getBoundingClientRect().left;
+  if (commit && moveTally(drag.fromIndex, drag.toIndex)) {
+    // 離した位置から新しい場所へ、すっと収まるように動かす
+    const moved = document.getElementById(`tab-${id}`);
+    if (moved) {
+      moved.style.transition = "none";
+      moved.style.transform = `translateX(${releasedLeft - moved.getBoundingClientRect().left}px)`;
+      moved.getBoundingClientRect();
+      moved.style.transition = "";
+      moved.style.transform = "";
+    }
+  } else {
+    drag.tabs.forEach((item) => { item.style.transform = ""; });
+    drag.tab.classList.remove("is-lifted");
+  }
+  updateTabFades();
+}
+
+tallyTabs.addEventListener("pointerdown", (event) => {
+  const tab = event.target instanceof Element ? event.target.closest(".tally-tab") : null;
+  if (!tab || dragState || (event.pointerType === "mouse" && event.button !== 0)) return;
+  suppressTabClick = false;
+  cancelPress();
+  pressState = { tab, pointerId: event.pointerId, x: event.clientX, y: event.clientY, pointerType: event.pointerType, timer: 0 };
+  if (event.pointerType !== "mouse") pressState.timer = window.setTimeout(startDrag, LONG_PRESS_MS);
+});
+
+window.addEventListener("pointermove", (event) => {
+  if (dragState) {
+    if (event.pointerId !== dragState.pointerId) return;
+    dragState.lastX = event.clientX;
+    updateDrag();
+    return;
+  }
+  if (!pressState || event.pointerId !== pressState.pointerId) return;
+  if (Math.hypot(event.clientX - pressState.x, event.clientY - pressState.y) <= DRAG_SLOP) return;
+  if (pressState.pointerType === "mouse") {
+    startDrag();
+    if (dragState) {
+      dragState.lastX = event.clientX;
+      updateDrag();
+    }
+  } else {
+    cancelPress();
+  }
+});
+
+window.addEventListener("pointerup", (event) => {
+  if (dragState && event.pointerId === dragState.pointerId) endDrag(true);
+  else cancelPress();
+});
+
+window.addEventListener("pointercancel", (event) => {
+  if (dragState && event.pointerId === dragState.pointerId) endDrag(false);
+  else cancelPress();
+});
+
+// 並べ替え中は、タブの列や画面がスクロールしないようにする（iPhone で必要）
+tallyTabs.addEventListener("touchmove", (event) => {
+  if (dragState) event.preventDefault();
+}, { passive: false });
+tallyTabs.addEventListener("contextmenu", (event) => {
+  if (event.target instanceof Element && event.target.closest(".tally-tab")) event.preventDefault();
+});
+tallyTabs.addEventListener("scroll", updateTabFades, { passive: true });
+window.addEventListener("resize", updateTabFades);
+
+// ← → Home End でタブを移動する。Alt（option）＋ ← → で選んでいるタブの順番を入れ替える
 tallyTabs.addEventListener("keydown", (event) => {
+  if (event.altKey && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
+    event.preventDefault();
+    const index = store.tallies.findIndex((tally) => tally.id === store.activeId);
+    if (moveTally(index, index + (event.key === "ArrowLeft" ? -1 : 1))) document.getElementById(`tab-${store.activeId}`)?.focus();
+    return;
+  }
   const moves = { ArrowLeft: -1, ArrowRight: 1 };
   if (!(event.key in moves) && event.key !== "Home" && event.key !== "End") return;
   event.preventDefault();
