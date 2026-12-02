@@ -176,11 +176,11 @@
       <footer class="privacy-note" aria-labelledby="privacy-heading">
         <h2 id="privacy-heading">データの取り扱い</h2>
         <ul>
-          <li>入力した金額や枚数は自動で保存され、この端末のブラウザの中にだけ残ります。</li>
+          <li>入力した金額や枚数、電卓のログは自動で保存され、この端末のブラウザの中にだけ残ります。</li>
           <li>アプリが入力内容を外部のサーバーへ送信することはありません。通信するのはアプリ本体を読み込むときだけです。</li>
           <li>共有URLに含まれるのは券種・単価・釣り銭準備金だけです。枚数や集計結果は含まれません。</li>
           <li>開発者を含め、第三者が集計データを見たり利用したりすることはありません。アクセス解析や広告のプログラムも使っていません。</li>
-          <li>「すべてリセット」や集計の削除をするか、ブラウザのデータを消去すると、端末からも削除されます。</li>
+          <li>「すべてリセット」や集計の削除、電卓のログの消去をするか、ブラウザのデータを消去すると、端末からも削除されます。</li>
         </ul>
       </footer>
     </main>
@@ -290,6 +290,11 @@
           <button id="share-open-button" class="sheet-button sheet-secondary is-compact" type="button" aria-haspopup="dialog">共有URLを作る</button>
           <button id="import-open-button" class="sheet-button sheet-secondary is-compact" type="button" aria-haspopup="dialog">URLから読み込む</button>
         </div>
+        <p class="menu-group-title">電卓</p>
+        <div class="menu-row">
+          <button id="calc-open-button" class="sheet-button sheet-secondary is-compact" type="button">電卓を開く</button>
+          <button id="calc-fab-toggle" class="sheet-button sheet-secondary is-compact" type="button" aria-pressed="true">画面のボタン：表示中</button>
+        </div>
         <div class="sheet-actions">
           <button id="menu-close-button" class="sheet-button sheet-cancel" type="button">閉じる</button>
         </div>
@@ -319,6 +324,70 @@
         </div>
       </div>
     </div>
+
+    <div id="safe-probe" class="safe-probe" aria-hidden="true"></div>
+
+    <button id="calc-fab" class="calc-fab" type="button" aria-label="電卓を開く" hidden>
+      <span class="calc-fab-ring" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="22" height="22" focusable="false">
+          <rect x="5" y="2.5" width="14" height="19" rx="3" fill="none" stroke="currentColor" stroke-width="1.8"/>
+          <rect x="8" y="5.5" width="8" height="3.4" rx="1" fill="currentColor"/>
+          <circle cx="9" cy="12.5" r="1.15" fill="currentColor"/>
+          <circle cx="12" cy="12.5" r="1.15" fill="currentColor"/>
+          <circle cx="15" cy="12.5" r="1.15" fill="currentColor"/>
+          <circle cx="9" cy="16.5" r="1.15" fill="currentColor"/>
+          <circle cx="12" cy="16.5" r="1.15" fill="currentColor"/>
+          <circle cx="15" cy="16.5" r="1.15" fill="currentColor"/>
+        </svg>
+      </span>
+    </button>
+
+    <section id="calc-panel" class="calc-panel" role="dialog" aria-modal="false" aria-labelledby="calc-title" tabindex="-1" hidden>
+      <div class="calc-head">
+        <h2 id="calc-title" class="calc-title">電卓</h2>
+        <div class="calc-views" role="tablist" aria-label="電卓とログの切り替え">
+          <button id="calc-view-keys" class="calc-view is-active" type="button" role="tab" aria-selected="true" aria-controls="calc-keys-view">電卓</button>
+          <button id="calc-view-log" class="calc-view" type="button" role="tab" aria-selected="false" aria-controls="calc-log-view">ログ<span id="calc-log-count" class="calc-log-count"></span></button>
+        </div>
+        <button id="calc-close" class="calc-close" type="button" aria-label="電卓を閉じる">×</button>
+      </div>
+      <div id="calc-keys-view" role="tabpanel" aria-labelledby="calc-view-keys">
+        <div class="calc-display">
+          <p id="calc-expression" class="calc-expression"></p>
+          <div class="calc-result-row">
+            <button id="calc-copy" class="calc-copy" type="button">コピー</button>
+            <output id="calc-result" class="calc-result" aria-live="polite">0</output>
+          </div>
+        </div>
+        <div class="calc-keypad">
+          <button id="calc-clear-key" class="calc-key is-func" type="button" data-calc="clear">AC</button>
+          <button class="calc-key is-func" type="button" data-calc="back" aria-label="1文字消す">⌫</button>
+          <button class="calc-key is-func" type="button" data-calc="percent" aria-label="パーセント">%</button>
+          <button class="calc-key is-op" type="button" data-calc="op" data-op="/" aria-label="割る">÷</button>
+          <button class="calc-key" type="button" data-calc="digit" data-digit="7">7</button>
+          <button class="calc-key" type="button" data-calc="digit" data-digit="8">8</button>
+          <button class="calc-key" type="button" data-calc="digit" data-digit="9">9</button>
+          <button class="calc-key is-op" type="button" data-calc="op" data-op="*" aria-label="掛ける">×</button>
+          <button class="calc-key" type="button" data-calc="digit" data-digit="4">4</button>
+          <button class="calc-key" type="button" data-calc="digit" data-digit="5">5</button>
+          <button class="calc-key" type="button" data-calc="digit" data-digit="6">6</button>
+          <button class="calc-key is-op" type="button" data-calc="op" data-op="-" aria-label="引く">−</button>
+          <button class="calc-key" type="button" data-calc="digit" data-digit="1">1</button>
+          <button class="calc-key" type="button" data-calc="digit" data-digit="2">2</button>
+          <button class="calc-key" type="button" data-calc="digit" data-digit="3">3</button>
+          <button class="calc-key is-op" type="button" data-calc="op" data-op="+" aria-label="足す">＋</button>
+          <button class="calc-key" type="button" data-calc="digit" data-digit="0">0</button>
+          <button class="calc-key" type="button" data-calc="digit" data-digit="00">00</button>
+          <button class="calc-key" type="button" data-calc="dot" aria-label="小数点">.</button>
+          <button class="calc-key is-equals" type="button" data-calc="equals" aria-label="計算する">=</button>
+        </div>
+      </div>
+      <div id="calc-log-view" role="tabpanel" aria-labelledby="calc-view-log" hidden>
+        <ol id="calc-log-list" class="calc-log-list"></ol>
+        <p id="calc-log-empty" class="calc-log-empty">まだログはありません。「=」で計算すると、ここに残ります。</p>
+        <button id="calc-log-clear" class="calc-log-clear" type="button">ログをすべて消す</button>
+      </div>
+    </section>
 
     <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 

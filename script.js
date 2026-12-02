@@ -1388,6 +1388,551 @@ try { localStorage.removeItem(LEGACY_PRESET_MEMORY_KEY); } catch (_) { /* 何も
 window.addEventListener("hashchange", handlePresetFromLocation);
 handlePresetFromLocation();
 
+/* ---- 電卓（画面に浮かぶボタンから開く。結果のコピーと計算のログ付き） ---- */
+
+const CALC_LOG_KEY = "event-cash-ticket-calc-log-v1";
+const CALC_UI_KEY = "event-cash-ticket-calc-ui-v1";
+const MAX_CALC_LOG = 50;
+const MAX_CALC_DIGITS = 15;
+const FAB_SIZE = 56;
+const FAB_EDGE = 12;
+const FAB_IDLE_MS = 3000;
+const CALC_OPS = { "+": "＋", "-": "−", "*": "×", "/": "÷" };
+
+const calcFab = document.getElementById("calc-fab");
+const calcPanel = document.getElementById("calc-panel");
+const calcExpressionElement = document.getElementById("calc-expression");
+const calcResultElement = document.getElementById("calc-result");
+const calcCopyButton = document.getElementById("calc-copy");
+const calcClearKey = document.getElementById("calc-clear-key");
+const calcKeysView = document.getElementById("calc-keys-view");
+const calcLogView = document.getElementById("calc-log-view");
+const calcViewKeysButton = document.getElementById("calc-view-keys");
+const calcViewLogButton = document.getElementById("calc-view-log");
+const calcLogCount = document.getElementById("calc-log-count");
+const calcLogList = document.getElementById("calc-log-list");
+const calcLogEmpty = document.getElementById("calc-log-empty");
+const calcLogClearButton = document.getElementById("calc-log-clear");
+const calcCloseButton = document.getElementById("calc-close");
+const calcOpenButton = document.getElementById("calc-open-button");
+const calcFabToggle = document.getElementById("calc-fab-toggle");
+const safeProbe = document.getElementById("safe-probe");
+
+// tokens: 確定した数と演算子 [数, 演算子, 数, 演算子 …]
+// input: 入力中の数（文字列）。演算子を押した直後は null
+// done: 「=」で計算した直後（数字を押すと新しい計算になる）
+const calc = { tokens: [], input: "0", done: false, error: false, lastExpression: "" };
+let calcLog = [];
+
+// 0.1 + 0.2 のような小数の誤差を丸める
+const roundCalc = (value) => (Number.isFinite(value) ? Number(value.toFixed(10)) : NaN);
+const plainNumber = (value) => (Number.isFinite(value) ? String(value) : "");
+
+// × ÷ を先に計算する（2 + 3 × 4 = 14）
+function evaluateCalc(list) {
+  if (list.length === 0) return 0;
+  const terms = [list[0]];
+  for (let index = 1; index < list.length; index += 2) {
+    const op = list[index];
+    const value = list[index + 1];
+    if (op === "*") {
+      terms[terms.length - 1] *= value;
+    } else if (op === "/") {
+      if (value === 0) return NaN;
+      terms[terms.length - 1] /= value;
+    } else {
+      terms.push(op, value);
+    }
+  }
+  let result = terms[0];
+  for (let index = 1; index < terms.length; index += 2) {
+    result = terms[index] === "+" ? result + terms[index + 1] : result - terms[index + 1];
+  }
+  return roundCalc(result);
+}
+
+function formatCalcNumber(value) {
+  if (!Number.isFinite(value)) return "エラー";
+  if (Math.abs(value) >= 1e15) return value.toExponential(6);
+  return value.toLocaleString("ja-JP", { maximumFractionDigits: 10 }).replace("-", "−");
+}
+
+// 入力中の数は、末尾の「.」や小数の0も打ったとおりに見せる
+function formatCalcInput(text) {
+  const negative = text.startsWith("-");
+  const [integer, fraction] = text.replace("-", "").split(".");
+  const formatted = Number(integer || "0").toLocaleString("ja-JP");
+  return `${negative ? "−" : ""}${formatted}${fraction !== undefined ? `.${fraction}` : ""}`;
+}
+
+const calcTokensText = (list) => list.map((item, index) => (index % 2 ? CALC_OPS[item] : formatCalcNumber(item))).join(" ");
+
+function currentCalcValue() {
+  if (calc.error) return NaN;
+  if (calc.input !== null) return Number(calc.input);
+  return evaluateCalc(calc.tokens.slice(0, -1));
+}
+
+function renderCalc() {
+  calcExpressionElement.textContent = calc.error || calc.done ? calc.lastExpression : calcTokensText(calc.tokens);
+  let text;
+  if (calc.error) text = "エラー";
+  else if (calc.done) text = formatCalcNumber(Number(calc.input));
+  else if (calc.input !== null) text = formatCalcInput(calc.input);
+  else text = formatCalcNumber(currentCalcValue());
+  calcResultElement.textContent = text;
+  calcResultElement.dataset.size = text.length > 13 ? "s" : text.length > 9 ? "m" : "l";
+  calcClearKey.textContent = calc.input !== null && calc.input !== "0" && !calc.done && !calc.error ? "C" : "AC";
+  const pendingOp = calc.input === null ? calc.tokens[calc.tokens.length - 1] : null;
+  calcPanel.querySelectorAll('[data-calc="op"]').forEach((key) => key.classList.toggle("is-pending", key.dataset.op === pendingOp));
+}
+
+function resetCalc() {
+  calc.tokens = [];
+  calc.input = "0";
+  calc.done = false;
+  calc.error = false;
+  calc.lastExpression = "";
+}
+
+function calcDigit(digit) {
+  if (calc.error || calc.done) resetCalc();
+  if (calc.input === null || calc.input === "0") {
+    calc.input = digit === "00" ? "0" : digit;
+  } else if (calc.input.replace(/[-.]/g, "").length + digit.length <= MAX_CALC_DIGITS) {
+    calc.input += digit;
+  }
+}
+
+function calcDot() {
+  if (calc.error || calc.done) resetCalc();
+  if (calc.input === null) calc.input = "0.";
+  else if (!calc.input.includes(".")) calc.input += ".";
+}
+
+function calcOperator(op) {
+  if (calc.error) return;
+  if (calc.done) {
+    // 計算結果に続けて計算する
+    calc.tokens = [];
+    calc.done = false;
+  }
+  if (calc.input === null) {
+    // 演算子を押し直したときは入れ替える
+    if (calc.tokens.length > 0) calc.tokens[calc.tokens.length - 1] = op;
+    return;
+  }
+  calc.tokens.push(Number(calc.input), op);
+  calc.input = null;
+}
+
+function calcEquals() {
+  if (calc.error || calc.done) return;
+  const list = calc.input === null ? calc.tokens.slice(0, -1) : [...calc.tokens, Number(calc.input)];
+  if (list.length < 3) return;
+  const expression = calcTokensText(list);
+  const result = evaluateCalc(list);
+  calc.tokens = [];
+  calc.lastExpression = `${expression} =`;
+  if (!Number.isFinite(result)) {
+    calc.error = true;
+    calc.input = "0";
+    return;
+  }
+  calc.input = String(result);
+  calc.done = true;
+  addCalcLog(expression, result);
+}
+
+// ＋ − の後の % は「前の数の何%」（3,000 − 10% = 2,700）。それ以外は 100 で割る
+function calcPercent() {
+  if (calc.error || calc.input === null) return;
+  const value = Number(calc.input);
+  const lastOp = calc.tokens[calc.tokens.length - 1];
+  const base = calc.tokens.length >= 2 && (lastOp === "+" || lastOp === "-") ? evaluateCalc(calc.tokens.slice(0, -1)) : null;
+  calc.input = String(roundCalc(base === null ? value / 100 : (base * value) / 100));
+  calc.done = false;
+}
+
+function calcBack() {
+  if (calc.error) {
+    resetCalc();
+    return;
+  }
+  if (calc.done) {
+    // 結果は残して、式の表示だけ消す
+    calc.done = false;
+    calc.lastExpression = "";
+    return;
+  }
+  if (calc.input === null) {
+    // 押したばかりの演算子を取り消して、前の数の入力に戻る
+    calc.tokens.pop();
+    calc.input = String(calc.tokens.pop());
+    return;
+  }
+  const next = calc.input.slice(0, -1);
+  calc.input = next === "" || next === "-" ? "0" : next;
+}
+
+// C：入力中の数だけ消す。AC：すべて消す
+function calcClear() {
+  if (calc.input !== null && calc.input !== "0" && !calc.done && !calc.error) calc.input = "0";
+  else resetCalc();
+}
+
+function pressCalc(action, value) {
+  if (action === "digit") calcDigit(value);
+  else if (action === "dot") calcDot();
+  else if (action === "op") calcOperator(value);
+  else if (action === "equals") calcEquals();
+  else if (action === "percent") calcPercent();
+  else if (action === "back") calcBack();
+  else if (action === "clear") calcClear();
+  renderCalc();
+}
+
+calcPanel.addEventListener("click", (event) => {
+  const key = event.target instanceof Element ? event.target.closest("[data-calc]") : null;
+  if (key) pressCalc(key.dataset.calc, key.dataset.digit ?? key.dataset.op);
+});
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch (_) {
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "");
+    area.style.cssText = "position:fixed;top:0;left:0;opacity:0;font-size:16px;";
+    document.body.append(area);
+    area.select();
+    let copied = false;
+    try { copied = document.execCommand("copy"); } catch (_) { copied = false; }
+    area.remove();
+    return copied;
+  }
+}
+
+// ボタンの文字を少しのあいだ「コピーしました」などに変える
+function flashButton(button, text) {
+  if (!button.dataset.label) button.dataset.label = button.textContent;
+  button.textContent = text;
+  button.classList.add("is-done");
+  window.clearTimeout(Number(button.dataset.timer));
+  button.dataset.timer = String(window.setTimeout(() => {
+    button.textContent = button.dataset.label;
+    button.classList.remove("is-done");
+  }, 1400));
+}
+
+// 入力欄にそのまま貼れるように、桁区切りのない数字をコピーする
+calcCopyButton.addEventListener("click", async () => {
+  const text = plainNumber(currentCalcValue());
+  if (!text) return;
+  flashButton(calcCopyButton, (await copyText(text)) ? "コピーしました" : "コピーできません");
+});
+
+/* 計算のログ（この端末にだけ保存。新しいものが上） */
+
+function readCalcLog() {
+  try {
+    const list = JSON.parse(localStorage.getItem(CALC_LOG_KEY));
+    return Array.isArray(list) ? list.filter((item) => item && typeof item.e === "string" && Number.isFinite(item.r)).slice(-MAX_CALC_LOG) : [];
+  } catch (_) {
+    return [];
+  }
+}
+
+function saveCalcLog() {
+  try {
+    if (calcLog.length) localStorage.setItem(CALC_LOG_KEY, JSON.stringify(calcLog));
+    else localStorage.removeItem(CALC_LOG_KEY);
+  } catch (_) { /* 保存不可でも計算は継続 */ }
+}
+
+function addCalcLog(expression, result) {
+  calcLog.push({ e: expression, r: result, t: Date.now() });
+  calcLog = calcLog.slice(-MAX_CALC_LOG);
+  saveCalcLog();
+  renderCalcLog();
+}
+
+const formatLogTime = (time) => new Date(time).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+
+function renderCalcLog() {
+  calcLogCount.textContent = calcLog.length ? String(calcLog.length) : "";
+  calcLogEmpty.hidden = calcLog.length > 0;
+  calcLogClearButton.hidden = calcLog.length === 0;
+  calcLogList.innerHTML = calcLog.map((item, index) => ({ item, index })).reverse().map(({ item, index }) => {
+    const result = escapeHtml(formatCalcNumber(item.r));
+    return `
+      <li class="calc-log-item">
+        <button class="calc-log-use" type="button" data-log-use="${index}" aria-label="${escapeHtml(item.e)} ＝ ${result}。この結果を電卓で使う">
+          <span class="calc-log-expr">${escapeHtml(item.e)} =</span>
+          <span class="calc-log-result">${result}</span>
+          <span class="calc-log-time">${escapeHtml(formatLogTime(item.t))}</span>
+        </button>
+        <button class="calc-log-copy" type="button" data-log-copy="${index}" aria-label="${result}をコピー">コピー</button>
+      </li>`;
+  }).join("");
+}
+
+function showCalcView(view) {
+  const showLog = view === "log";
+  calcKeysView.hidden = showLog;
+  calcLogView.hidden = !showLog;
+  calcViewKeysButton.classList.toggle("is-active", !showLog);
+  calcViewLogButton.classList.toggle("is-active", showLog);
+  calcViewKeysButton.setAttribute("aria-selected", String(!showLog));
+  calcViewLogButton.setAttribute("aria-selected", String(showLog));
+  if (!showLog) disarmCalcLogClear();
+}
+
+calcViewKeysButton.addEventListener("click", () => showCalcView("keys"));
+calcViewLogButton.addEventListener("click", () => showCalcView("log"));
+
+// ログをタップするとその結果を電卓に呼び出し、「コピー」で結果をコピーする
+calcLogList.addEventListener("click", async (event) => {
+  const target = event.target instanceof Element ? event.target : null;
+  const copyButton = target?.closest("[data-log-copy]");
+  if (copyButton) {
+    const item = calcLog[Number(copyButton.dataset.logCopy)];
+    if (item) flashButton(copyButton, (await copyText(plainNumber(item.r))) ? "コピー済み" : "失敗");
+    return;
+  }
+  const useButton = target?.closest("[data-log-use]");
+  const item = useButton ? calcLog[Number(useButton.dataset.logUse)] : null;
+  if (!item) return;
+  resetCalc();
+  calc.input = String(item.r);
+  calc.done = true;
+  calc.lastExpression = `${item.e} =`;
+  showCalcView("keys");
+  renderCalc();
+});
+
+// 消すときは2回押す（1回目で確認の表示に変わる）
+let calcClearArmTimer = 0;
+
+function disarmCalcLogClear() {
+  window.clearTimeout(calcClearArmTimer);
+  calcLogClearButton.classList.remove("is-armed");
+  calcLogClearButton.textContent = "ログをすべて消す";
+}
+
+calcLogClearButton.addEventListener("click", () => {
+  if (!calcLogClearButton.classList.contains("is-armed")) {
+    calcLogClearButton.classList.add("is-armed");
+    calcLogClearButton.textContent = "もう一度押すと、ログをすべて消します";
+    calcClearArmTimer = window.setTimeout(disarmCalcLogClear, 3000);
+    return;
+  }
+  disarmCalcLogClear();
+  calcLog = [];
+  saveCalcLog();
+  renderCalcLog();
+});
+
+/* 電卓の開閉と、画面に浮かぶボタン（AssistiveTouch のように動かせる） */
+
+function readCalcUi() {
+  // 最初は左下寄り（右側には＋／−ボタンが並ぶので、押し間違えにくい左に置く）
+  const fallback = { showFab: true, side: "left", topRatio: 0.7 };
+  try {
+    const saved = JSON.parse(localStorage.getItem(CALC_UI_KEY));
+    if (!saved || typeof saved !== "object") return fallback;
+    return {
+      showFab: saved.showFab !== false,
+      side: saved.side === "left" ? "left" : "right",
+      topRatio: Number.isFinite(saved.topRatio) ? Math.min(1, Math.max(0, saved.topRatio)) : fallback.topRatio,
+    };
+  } catch (_) {
+    return fallback;
+  }
+}
+
+let calcUi = readCalcUi();
+
+function saveCalcUi() {
+  try { localStorage.setItem(CALC_UI_KEY, JSON.stringify(calcUi)); } catch (_) { /* 何もしない */ }
+}
+
+function safeInsets() {
+  const style = getComputedStyle(safeProbe);
+  return {
+    top: parseFloat(style.paddingTop) || 0,
+    right: parseFloat(style.paddingRight) || 0,
+    bottom: parseFloat(style.paddingBottom) || 0,
+    left: parseFloat(style.paddingLeft) || 0,
+  };
+}
+
+// ボタンを置ける縦の範囲（上のメニューバーの下から、画面の下まで）
+function fabBounds() {
+  const inset = safeInsets();
+  const bar = document.querySelector(".tally-bar-inner");
+  const barBottom = bar ? bar.getBoundingClientRect().bottom : inset.top + 56;
+  const minTop = Math.max(inset.top, barBottom) + 10;
+  const maxTop = Math.max(minTop, window.innerHeight - inset.bottom - FAB_SIZE - 16);
+  return { inset, minTop, maxTop };
+}
+
+function placeFab(animate = false) {
+  if (calcFab.hidden) return;
+  const { inset, minTop, maxTop } = fabBounds();
+  const x = calcUi.side === "left" ? inset.left + FAB_EDGE : window.innerWidth - inset.right - FAB_EDGE - FAB_SIZE;
+  const y = minTop + calcUi.topRatio * (maxTop - minTop);
+  if (!animate) calcFab.style.transition = "none";
+  calcFab.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
+  if (!animate) {
+    calcFab.getBoundingClientRect();
+    calcFab.style.transition = "";
+  }
+}
+
+// しばらく触らないと、ボタンを少し薄くする
+let fabIdleTimer = 0;
+function scheduleFabIdle() {
+  calcFab.classList.remove("is-idle");
+  window.clearTimeout(fabIdleTimer);
+  fabIdleTimer = window.setTimeout(() => calcFab.classList.add("is-idle"), FAB_IDLE_MS);
+}
+
+function updateFabVisibility() {
+  calcFab.hidden = !calcUi.showFab || !calcPanel.hidden;
+  calcFabToggle.setAttribute("aria-pressed", String(calcUi.showFab));
+  calcFabToggle.textContent = calcUi.showFab ? "画面のボタン：表示中" : "画面のボタン：非表示";
+  if (!calcFab.hidden) {
+    placeFab();
+    scheduleFabIdle();
+  }
+}
+
+let calcReturnFocus = null;
+
+function openCalc() {
+  if (activeSheet) closeSheet({ restoreFocus: false });
+  calcReturnFocus = calcUi.showFab ? calcFab : menuButton;
+  calcPanel.hidden = false;
+  updateFabVisibility();
+  showCalcView("keys");
+  renderCalc();
+  calcPanel.focus({ preventScroll: true });
+}
+
+function closeCalc({ restoreFocus = true } = {}) {
+  calcPanel.hidden = true;
+  disarmCalcLogClear();
+  updateFabVisibility();
+  if (restoreFocus && calcReturnFocus && !calcReturnFocus.hidden) calcReturnFocus.focus({ preventScroll: true });
+}
+
+calcCloseButton.addEventListener("click", closeCalc);
+calcOpenButton.addEventListener("click", openCalc);
+calcFabToggle.addEventListener("click", () => {
+  calcUi.showFab = !calcUi.showFab;
+  saveCalcUi();
+  updateFabVisibility();
+});
+
+// ボタンはドラッグで好きな位置へ動かせ、離すと近いほうの左右の端に寄る。タップで電卓を開く
+let fabDrag = null;
+let fabSuppressClick = false;
+
+calcFab.addEventListener("pointerdown", (event) => {
+  if (event.pointerType === "mouse" && event.button !== 0) return;
+  scheduleFabIdle();
+  const rect = calcFab.getBoundingClientRect();
+  fabDrag = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, offsetX: event.clientX - rect.left, offsetY: event.clientY - rect.top, moved: false };
+  fabSuppressClick = false;
+  try { calcFab.setPointerCapture(event.pointerId); } catch (_) { /* すでに離れている */ }
+});
+
+calcFab.addEventListener("pointermove", (event) => {
+  if (!fabDrag || event.pointerId !== fabDrag.pointerId) return;
+  if (!fabDrag.moved && Math.hypot(event.clientX - fabDrag.startX, event.clientY - fabDrag.startY) < 6) return;
+  fabDrag.moved = true;
+  calcFab.classList.add("is-dragging");
+  const x = Math.min(window.innerWidth - FAB_SIZE - 4, Math.max(4, event.clientX - fabDrag.offsetX));
+  const y = Math.min(window.innerHeight - FAB_SIZE - 4, Math.max(4, event.clientY - fabDrag.offsetY));
+  calcFab.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
+});
+
+function finishFabDrag(event) {
+  if (!fabDrag || event.pointerId !== fabDrag.pointerId) return;
+  const { moved } = fabDrag;
+  fabDrag = null;
+  calcFab.classList.remove("is-dragging");
+  if (!moved) return;
+  fabSuppressClick = true;
+  const rect = calcFab.getBoundingClientRect();
+  const { minTop, maxTop } = fabBounds();
+  calcUi.side = rect.left + FAB_SIZE / 2 < window.innerWidth / 2 ? "left" : "right";
+  calcUi.topRatio = maxTop > minTop ? Math.min(1, Math.max(0, (rect.top - minTop) / (maxTop - minTop))) : 0;
+  saveCalcUi();
+  placeFab(true);
+  scheduleFabIdle();
+}
+
+calcFab.addEventListener("pointerup", finishFabDrag);
+calcFab.addEventListener("pointercancel", (event) => {
+  finishFabDrag(event);
+  placeFab(true);
+});
+calcFab.addEventListener("click", () => {
+  if (fabSuppressClick) {
+    fabSuppressClick = false;
+    return;
+  }
+  openCalc();
+});
+calcFab.addEventListener("contextmenu", (event) => event.preventDefault());
+window.addEventListener("resize", () => placeFab());
+
+// キーボード：数字・＋−×÷（* /）・Enter（=）・Backspace・Delete（AC）・%・Esc（閉じる）
+document.addEventListener("keydown", (event) => {
+  if (calcPanel.hidden || activeSheet || event.metaKey || event.ctrlKey || event.altKey) return;
+  const target = event.target;
+  const typingInPage = target instanceof Element && Boolean(target.closest("input, textarea, select")) && !calcPanel.contains(target);
+  // Esc は、画面の入力欄に文字を入れている途中でも電卓を閉じる（入力中の欄からはフォーカスを動かさない）
+  if (event.key === "Escape") {
+    event.preventDefault();
+    closeCalc({ restoreFocus: !typingInPage });
+    return;
+  }
+  if (typingInPage) return;
+  const { key } = event;
+  let action = null;
+  let value;
+  if (/^[0-9]$/.test(key)) {
+    action = "digit";
+    value = key;
+  } else if (key === ".") {
+    action = "dot";
+  } else if (key in CALC_OPS) {
+    action = "op";
+    value = key;
+  } else if (key === "Enter" || key === "=") {
+    action = "equals";
+  } else if (key === "Backspace") {
+    action = "back";
+  } else if (key === "Delete" || key === "c" || key === "C") {
+    action = "clear";
+  } else if (key === "%") {
+    action = "percent";
+  }
+  if (!action) return;
+  event.preventDefault();
+  pressCalc(action, value);
+});
+
+calcLog = readCalcLog();
+renderCalcLog();
+renderCalc();
+updateFabVisibility();
+
 /* ---- オフライン対応と更新のお知らせ ---- */
 
 function setupServiceWorker() {

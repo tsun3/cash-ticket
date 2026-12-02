@@ -68,16 +68,28 @@
   --banner-sub: rgba(255, 255, 255, .7);
   --banner-button-bg: #ffffff;
   --banner-button-fg: #111111;
-  --bar-fade: rgba(242, 242, 242, .72);
-  --glass-bg: rgba(255, 255, 255, .58);
-  --glass-border: rgba(255, 255, 255, .78);
+  --glass-bg: rgba(255, 255, 255, .2);
+  --glass-border: rgba(255, 255, 255, .62);
   --glass-inner: rgba(0, 0, 0, .06);
-  --glass-highlight: rgba(255, 255, 255, .95);
-  --glass-sheen: rgba(255, 255, 255, .55);
-  --glass-shadow: 0 10px 28px rgba(0, 0, 0, .12), 0 1px 3px rgba(0, 0, 0, .08);
-  --glass-pill: rgba(0, 0, 0, .04);
-  --glass-pill-border: rgba(0, 0, 0, .06);
-  --glass-text: #4a4a4a;
+  --glass-highlight: rgba(255, 255, 255, .9);
+  --glass-lowlight: rgba(255, 255, 255, .35);
+  --glass-sheen: rgba(255, 255, 255, .3);
+  --glass-shadow: 0 6px 20px rgba(0, 0, 0, .1), 0 1px 2px rgba(0, 0, 0, .06);
+  --glass-shadow-strong: 0 18px 48px rgba(0, 0, 0, .2), 0 2px 6px rgba(0, 0, 0, .08);
+  --glass-pill: rgba(255, 255, 255, .22);
+  --glass-pill-border: rgba(0, 0, 0, .07);
+  --glass-text: #3c3c3c;
+  --glass-text-shadow: 0 1px 1px rgba(255, 255, 255, .6);
+  --fab-glass-bg: rgba(255, 255, 255, .26);
+  --fab-ring-bg: rgba(255, 255, 255, .5);
+  --calc-glass-bg: rgba(250, 250, 250, .42);
+  --calc-key-bg: rgba(255, 255, 255, .58);
+  --calc-key-border: rgba(0, 0, 0, .07);
+  --calc-key-sheen: rgba(255, 255, 255, .9);
+  --calc-func-bg: rgba(0, 0, 0, .06);
+  --calc-op-bg: rgba(0, 0, 0, .11);
+  --calc-key-active: rgba(0, 0, 0, .16);
+  --calc-screen-bg: rgba(255, 255, 255, .45);
   --glass-active-bg: rgba(23, 23, 23, .9);
   --glass-active-border: rgba(255, 255, 255, .14);
   --glass-active-fg: #ffffff;
@@ -159,16 +171,28 @@
     --banner-sub: #555555;
     --banner-button-bg: #111111;
     --banner-button-fg: #ffffff;
-    --bar-fade: rgba(33, 33, 33, .72);
-    --glass-bg: rgba(52, 52, 52, .55);
-    --glass-border: rgba(255, 255, 255, .14);
-    --glass-inner: rgba(0, 0, 0, .35);
-    --glass-highlight: rgba(255, 255, 255, .2);
-    --glass-sheen: rgba(255, 255, 255, .1);
-    --glass-shadow: 0 12px 32px rgba(0, 0, 0, .5), 0 1px 3px rgba(0, 0, 0, .35);
-    --glass-pill: rgba(255, 255, 255, .07);
-    --glass-pill-border: rgba(255, 255, 255, .1);
-    --glass-text: #d6d6d6;
+    --glass-bg: rgba(40, 40, 40, .18);
+    --glass-border: rgba(255, 255, 255, .22);
+    --glass-inner: rgba(0, 0, 0, .25);
+    --glass-highlight: rgba(255, 255, 255, .38);
+    --glass-lowlight: rgba(255, 255, 255, .1);
+    --glass-sheen: rgba(255, 255, 255, .07);
+    --glass-shadow: 0 8px 24px rgba(0, 0, 0, .35), 0 1px 2px rgba(0, 0, 0, .25);
+    --glass-shadow-strong: 0 18px 48px rgba(0, 0, 0, .55), 0 2px 6px rgba(0, 0, 0, .35);
+    --glass-pill: rgba(255, 255, 255, .08);
+    --glass-pill-border: rgba(255, 255, 255, .12);
+    --glass-text: #e2e2e2;
+    --glass-text-shadow: 0 1px 2px rgba(0, 0, 0, .5);
+    --fab-glass-bg: rgba(40, 40, 40, .22);
+    --fab-ring-bg: rgba(255, 255, 255, .16);
+    --calc-glass-bg: rgba(22, 22, 22, .42);
+    --calc-key-bg: rgba(255, 255, 255, .1);
+    --calc-key-border: rgba(255, 255, 255, .08);
+    --calc-key-sheen: rgba(255, 255, 255, .14);
+    --calc-func-bg: rgba(255, 255, 255, .18);
+    --calc-op-bg: rgba(255, 255, 255, .27);
+    --calc-key-active: rgba(255, 255, 255, .34);
+    --calc-screen-bg: rgba(0, 0, 0, .22);
     --glass-active-bg: rgba(242, 242, 242, .92);
     --glass-active-border: rgba(255, 255, 255, .6);
     --glass-active-fg: #111111;
@@ -207,7 +231,7 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   padding-right: max(16px, env(safe-area-inset-right, 0px));
   padding-bottom: 6px;
   padding-left: max(16px, env(safe-area-inset-left, 0px));
-  background: linear-gradient(to bottom, var(--bg) 0%, var(--bar-fade) 55%, transparent 100%);
+  background: linear-gradient(to bottom, var(--bg) 0, var(--bg) env(safe-area-inset-top, 0px), transparent calc(env(safe-area-inset-top, 0px) + 14px));
   pointer-events: none;
 }
 .tally-bar-inner {
@@ -221,9 +245,9 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   border: 1px solid var(--glass-border);
   border-radius: 999px;
   background: var(--glass-bg);
-  box-shadow: inset 0 1px 0 var(--glass-highlight), inset 0 0 0 .5px var(--glass-inner), var(--glass-shadow);
-  -webkit-backdrop-filter: blur(22px) saturate(180%);
-  backdrop-filter: blur(22px) saturate(180%);
+  box-shadow: inset 0 1px .5px var(--glass-highlight), inset 0 -1px .5px var(--glass-lowlight), inset 0 0 0 .5px var(--glass-inner), var(--glass-shadow);
+  -webkit-backdrop-filter: blur(8px) saturate(170%);
+  backdrop-filter: blur(8px) saturate(170%);
   pointer-events: auto;
 }
 /* ガラスの上側に入る光の反射 */
@@ -269,6 +293,7 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   color: var(--glass-text);
   font-size: 13px;
   font-weight: 800;
+  text-shadow: var(--glass-text-shadow);
   text-overflow: ellipsis;
   white-space: nowrap;
   cursor: pointer;
@@ -282,6 +307,7 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   border-color: var(--glass-active-border);
   background: var(--glass-active-bg);
   color: var(--glass-active-fg);
+  text-shadow: none;
   box-shadow: inset 0 1px 0 var(--glass-active-sheen), 0 2px 8px var(--glass-active-shadow);
 }
 .tally-icon-button {
@@ -637,6 +663,131 @@ input:focus { border-color: var(--field-focus-border); background: var(--field-f
 }
 .toast[hidden] { display: none; }
 body.has-update-banner .toast { bottom: calc(env(safe-area-inset-bottom, 0px) + 92px); }
+
+/* 端末の表示領域（ノッチなど）の余白を JavaScript から読むための見えない要素 */
+.safe-probe {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* 電卓ボタン（画面に浮かぶ。ドラッグで動かすと左右の端に寄る） */
+.calc-fab {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 25;
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  padding: 0;
+  border: 1px solid var(--glass-border);
+  border-radius: 18px;
+  background: var(--fab-glass-bg);
+  color: var(--ink);
+  box-shadow: inset 0 1px .5px var(--glass-highlight), inset 0 -1px .5px var(--glass-lowlight), var(--glass-shadow);
+  -webkit-backdrop-filter: blur(10px) saturate(170%);
+  backdrop-filter: blur(10px) saturate(170%);
+  cursor: grab;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  transition: transform .3s cubic-bezier(.2, .8, .2, 1), opacity .4s ease;
+  will-change: transform;
+}
+.calc-fab[hidden] { display: none; }
+.calc-fab.is-dragging { cursor: grabbing; transition: opacity .2s ease; }
+.calc-fab.is-idle { opacity: .55; }
+.calc-fab-ring {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border: 1px solid var(--glass-border);
+  border-radius: 50%;
+  background: var(--fab-ring-bg);
+  box-shadow: inset 0 1px 0 var(--glass-highlight);
+}
+
+/* 電卓（下に浮かぶガラスのパネル。開いていても画面は操作できる） */
+.calc-panel {
+  position: fixed;
+  bottom: max(12px, env(safe-area-inset-bottom, 0px));
+  left: 50%;
+  z-index: 28;
+  width: min(calc(100% - 24px), 380px);
+  max-height: calc(100% - 92px - env(safe-area-inset-top, 0px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 12px 12px 14px;
+  border: 1px solid var(--glass-border);
+  border-radius: 28px;
+  background: var(--calc-glass-bg);
+  color: var(--ink);
+  box-shadow: inset 0 1px .5px var(--glass-highlight), inset 0 -1px .5px var(--glass-lowlight), var(--glass-shadow-strong);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  backdrop-filter: blur(20px) saturate(180%);
+  transform: translateX(-50%);
+  outline: none;
+}
+.calc-panel[hidden] { display: none; }
+.calc-head { display: flex; align-items: center; gap: 8px; }
+.calc-title { margin: 0 auto 0 6px; font-size: 15px; font-weight: 800; letter-spacing: .02em; }
+.calc-views { display: flex; gap: 2px; padding: 2px; border: 1px solid var(--calc-key-border); border-radius: 999px; background: var(--calc-func-bg); }
+.calc-view { min-height: 30px; padding: 0 12px; border: 0; border-radius: 999px; background: transparent; color: var(--muted); font-size: 12px; font-weight: 800; cursor: pointer; }
+.calc-view.is-active { background: var(--glass-active-bg); color: var(--glass-active-fg); }
+.calc-log-count { margin-left: 4px; font-variant-numeric: tabular-nums; opacity: .75; }
+.calc-close { display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 1px solid var(--calc-key-border); border-radius: 50%; background: var(--calc-key-bg); color: var(--ink); font-size: 18px; cursor: pointer; }
+.calc-display { margin-top: 10px; padding: 10px 14px 12px; border-radius: 20px; background: var(--calc-screen-bg); }
+.calc-expression { min-height: 1.5em; margin: 0; overflow-wrap: anywhere; color: var(--muted); font-size: 13px; font-weight: 700; line-height: 1.5; text-align: right; }
+.calc-result-row { display: flex; align-items: center; gap: 10px; margin-top: 2px; }
+.calc-copy { flex: 0 0 auto; min-height: 32px; padding: 0 12px; border: 1px solid var(--calc-key-border); border-radius: 999px; background: var(--calc-key-bg); color: var(--ink); font-size: 12px; font-weight: 800; white-space: nowrap; cursor: pointer; }
+.calc-copy.is-done { background: var(--glass-active-bg); color: var(--glass-active-fg); }
+.calc-result { flex: 1 1 auto; min-width: 0; overflow: hidden; font-size: 40px; font-weight: 700; letter-spacing: -.03em; line-height: 1.15; text-align: right; text-overflow: ellipsis; white-space: nowrap; }
+.calc-result[data-size="m"] { font-size: 32px; }
+.calc-result[data-size="s"] { font-size: 24px; }
+.calc-keypad { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
+.calc-key {
+  min-height: 52px;
+  padding: 0;
+  border: 1px solid var(--calc-key-border);
+  border-radius: 18px;
+  background: var(--calc-key-bg);
+  color: var(--ink);
+  font-size: 22px;
+  font-weight: 600;
+  box-shadow: inset 0 1px 0 var(--calc-key-sheen);
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.calc-key.is-func { background: var(--calc-func-bg); font-size: 18px; font-weight: 700; }
+.calc-key.is-op { background: var(--calc-op-bg); font-size: 24px; }
+.calc-key.is-op.is-pending { background: var(--glass-active-bg); color: var(--glass-active-fg); }
+.calc-key.is-equals { border-color: var(--glass-active-border); background: var(--glass-active-bg); color: var(--glass-active-fg); font-size: 26px; }
+.calc-key:active { background: var(--calc-key-active); transform: scale(.95); }
+.calc-key.is-equals:active { background: var(--glass-active-solid); }
+.calc-log-list { display: grid; gap: 6px; max-height: min(52vh, 360px); margin: 10px 0 0; padding: 0; overflow-y: auto; list-style: none; }
+.calc-log-item { display: flex; align-items: stretch; gap: 6px; }
+.calc-log-use { display: grid; flex: 1 1 auto; gap: 1px; min-width: 0; padding: 8px 12px; border: 1px solid var(--calc-key-border); border-radius: 14px; background: var(--calc-key-bg); color: var(--ink); text-align: right; cursor: pointer; }
+.calc-log-expr { overflow-wrap: anywhere; color: var(--muted); font-size: 11px; font-weight: 700; }
+.calc-log-result { font-size: 18px; font-weight: 800; }
+.calc-log-time { color: var(--muted); font-size: 10px; font-weight: 600; text-align: left; }
+.calc-log-copy { flex: 0 0 auto; min-width: 64px; padding: 0 10px; border: 1px solid var(--calc-key-border); border-radius: 14px; background: var(--calc-func-bg); color: var(--ink); font-size: 12px; font-weight: 800; cursor: pointer; }
+.calc-log-copy.is-done { background: var(--glass-active-bg); color: var(--glass-active-fg); }
+.calc-log-empty { margin: 14px 4px 4px; color: var(--muted); font-size: 12px; line-height: 1.6; }
+.calc-log-empty[hidden] { display: none; }
+.calc-log-clear { width: 100%; min-height: 42px; margin-top: 10px; border: 1px solid var(--calc-key-border); border-radius: 14px; background: transparent; color: var(--nocombo-fg); font-size: 13px; font-weight: 800; cursor: pointer; }
+.calc-log-clear[hidden] { display: none; }
+.calc-log-clear.is-armed { background: var(--danger-bg); color: var(--danger-fg); }
 
 /* 新しいバージョンのお知らせ */
 .update-banner {
