@@ -33,6 +33,9 @@ const cashGrossElement = document.getElementById("cash-gross");
 const floatTotalElement = document.getElementById("float-total");
 const ticketTotalElement = document.getElementById("ticket-total");
 const posInputs = Object.fromEntries(POS_FIELDS.map((key) => [key, document.getElementById(`pos-${key}`)]));
+const posFieldElements = Object.fromEntries(POS_FIELDS.map((key) => [key, posInputs[key].closest(".pos-field")]));
+const posGrid = document.getElementById("pos-grid");
+const posEmpty = document.getElementById("pos-empty");
 const posSummary = document.getElementById("pos-summary");
 const posSumLine = document.getElementById("pos-sum-line");
 const posFloatLine = document.getElementById("pos-float-line");
@@ -212,8 +215,57 @@ const getFloatAmount = () => safeNumber(floatInput.value);
 // レジの表示は「未入力」と「0」を区別する（未入力の欄は照合に使わない）
 const readOptionalNumber = (input) => (input.value === "" ? null : safeNumber(input.value));
 
-function getPosState() {
+/* レジの表示の項目の並びと表示・非表示（すべての集計で共通。この端末に保存） */
+
+const POS_LAYOUT_KEY = "event-cash-ticket-pos-layout-v1";
+const POS_LABELS = {
+  total: "売上総額",
+  items: "点数",
+  cash: "現金（売上現金）",
+  qr: "QRコード決済",
+  card: "クレジットカード",
+  drawer: "レジ金（準備金を含む）",
+};
+
+function readPosLayout() {
+  const fallback = { order: [...POS_FIELDS], hidden: [] };
+  try {
+    const saved = JSON.parse(localStorage.getItem(POS_LAYOUT_KEY));
+    if (!saved || !Array.isArray(saved.order)) return fallback;
+    // 知らない項目は除き、足りない項目は最後に足す
+    const order = saved.order.filter((key, index) => POS_FIELDS.includes(key) && saved.order.indexOf(key) === index);
+    POS_FIELDS.forEach((key) => { if (!order.includes(key)) order.push(key); });
+    const hidden = Array.isArray(saved.hidden) ? saved.hidden.filter((key) => POS_FIELDS.includes(key)) : [];
+    return { order, hidden };
+  } catch (_) {
+    return fallback;
+  }
+}
+
+let posLayout = readPosLayout();
+
+function savePosLayout() {
+  try { localStorage.setItem(POS_LAYOUT_KEY, JSON.stringify(posLayout)); } catch (_) { /* 保存不可でも表示は変える */ }
+}
+
+const isPosHidden = (key) => posLayout.hidden.includes(key);
+
+function applyPosLayout() {
+  posLayout.order.forEach((key) => posGrid.append(posFieldElements[key]));
+  POS_FIELDS.forEach((key) => { posFieldElements[key].hidden = isPosHidden(key); });
+  const allHidden = posLayout.hidden.length >= POS_FIELDS.length;
+  posGrid.hidden = allHidden;
+  posEmpty.hidden = !allHidden;
+}
+
+// 保存用：入れた数字をそのまま（非表示の項目も残す）
+function getPosValues() {
   return Object.fromEntries(POS_FIELDS.map((key) => [key, readOptionalNumber(posInputs[key])]));
+}
+
+// 照合用：非表示の項目は「未入力」として扱う
+function getPosState() {
+  return Object.fromEntries(POS_FIELDS.map((key) => [key, isPosHidden(key) ? null : readOptionalNumber(posInputs[key])]));
 }
 
 function clearPosInputs() {
@@ -246,7 +298,7 @@ function readFormData(cash = getCashState()) {
     cash,
     float: getFloatAmount(),
     tickets: tickets.map(({ name, price, count }) => ({ name, price, count })),
-    pos: getPosState(),
+    pos: getPosValues(),
   };
 }
 
@@ -561,6 +613,7 @@ try {
   localStorage.removeItem(STORAGE_KEY);
 } catch (_) { /* 保存不可でも計算は継続 */ }
 loadTallyIntoForm(activeTally().data);
+applyPosLayout();
 calculate({ shouldSave: false });
 
 document.addEventListener("input", (event) => {
@@ -1451,6 +1504,304 @@ try { localStorage.removeItem(LEGACY_PRESET_MEMORY_KEY); } catch (_) { /* 何も
 window.addEventListener("hashchange", handlePresetFromLocation);
 handlePresetFromLocation();
 
+/* ---- レジの表示の設定（表示・非表示と、≡ のドラッグで並べ替え） ---- */
+
+const posSettingsButton = document.getElementById("pos-settings-button");
+const posSettingsSheet = document.getElementById("pos-settings-sheet");
+const posSettingsList = document.getElementById("pos-settings-list");
+const posSettingsClose = document.getElementById("pos-settings-close");
+const posSettingsReset = document.getElementById("pos-settings-reset");
+
+function renderPosSettings() {
+  posSettingsList.innerHTML = posLayout.order.map((key) => {
+    const shown = !isPosHidden(key);
+    return `
+      <li class="reorder-item${shown ? "" : " is-off"}" data-pos-key="${key}">
+        <button class="reorder-handle" type="button" data-pos-handle="${key}" aria-label="${POS_LABELS[key]}の順番を変える（上下キーで移動）">
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 8h14M5 12h14M5 16h14"/></svg>
+        </button>
+        <span class="reorder-label" id="pos-setting-${key}">${POS_LABELS[key]}</span>
+        <button class="switch" type="button" role="switch" aria-checked="${shown}" aria-labelledby="pos-setting-${key}" data-pos-toggle="${key}"></button>
+      </li>`;
+  }).join("");
+}
+
+// 並びや表示を変えたら、すぐ保存して画面と照合に反映する
+function commitPosLayout() {
+  savePosLayout();
+  applyPosLayout();
+  calculate();
+}
+
+function movePosItem(fromIndex, toIndex) {
+  if (fromIndex === toIndex || toIndex < 0 || toIndex >= posLayout.order.length) return false;
+  const [moved] = posLayout.order.splice(fromIndex, 1);
+  posLayout.order.splice(toIndex, 0, moved);
+  commitPosLayout();
+  renderPosSettings();
+  return true;
+}
+
+posSettingsButton.addEventListener("click", () => {
+  renderPosSettings();
+  openSheet(posSettingsSheet, { focus: posSettingsClose });
+});
+
+posSettingsClose.addEventListener("click", () => closeSheet());
+
+posSettingsReset.addEventListener("click", () => {
+  posLayout = { order: [...POS_FIELDS], hidden: [] };
+  commitPosLayout();
+  renderPosSettings();
+});
+
+posSettingsList.addEventListener("click", (event) => {
+  const toggle = event.target instanceof Element ? event.target.closest("[data-pos-toggle]") : null;
+  if (!toggle) return;
+  const key = toggle.dataset.posToggle;
+  posLayout.hidden = isPosHidden(key) ? posLayout.hidden.filter((item) => item !== key) : [...posLayout.hidden, key];
+  commitPosLayout();
+  toggle.setAttribute("aria-checked", String(!isPosHidden(key)));
+  toggle.closest(".reorder-item").classList.toggle("is-off", isPosHidden(key));
+});
+
+// ≡ を押したまま上下に動かして離すと並べ替わる（≡ は押した瞬間から動かせる）
+let posDrag = null;
+
+posSettingsList.addEventListener("pointerdown", (event) => {
+  const handle = event.target instanceof Element ? event.target.closest("[data-pos-handle]") : null;
+  if (!handle || (event.pointerType === "mouse" && event.button !== 0)) return;
+  event.preventDefault();
+  const items = [...posSettingsList.querySelectorAll(".reorder-item")];
+  const item = handle.closest(".reorder-item");
+  const fromIndex = items.indexOf(item);
+  posDrag = {
+    pointerId: event.pointerId,
+    item,
+    items,
+    fromIndex,
+    toIndex: fromIndex,
+    startY: event.clientY,
+    shift: item.offsetHeight,
+    centers: items.map((element) => element.offsetTop + element.offsetHeight / 2),
+  };
+  try { handle.setPointerCapture(event.pointerId); } catch (_) { /* すでに離れている */ }
+  posSettingsList.classList.add("is-dragging");
+  item.classList.add("is-lifted");
+});
+
+posSettingsList.addEventListener("pointermove", (event) => {
+  const drag = posDrag;
+  if (!drag || event.pointerId !== drag.pointerId) return;
+  const minDy = -drag.item.offsetTop;
+  const maxDy = posSettingsList.scrollHeight - drag.item.offsetTop - drag.item.offsetHeight;
+  const dy = Math.min(maxDy, Math.max(minDy, event.clientY - drag.startY));
+  drag.item.style.transform = `translateY(${dy}px)`;
+  const center = drag.centers[drag.fromIndex] + dy;
+  drag.toIndex = drag.centers.filter((value, index) => index !== drag.fromIndex && value < center).length;
+  drag.items.forEach((element, index) => {
+    if (index === drag.fromIndex) return;
+    let offset = 0;
+    if (drag.fromIndex < drag.toIndex && index > drag.fromIndex && index <= drag.toIndex) offset = -drag.shift;
+    if (drag.fromIndex > drag.toIndex && index >= drag.toIndex && index < drag.fromIndex) offset = drag.shift;
+    element.style.transform = offset ? `translateY(${offset}px)` : "";
+  });
+});
+
+function finishPosDrag(event, commit) {
+  const drag = posDrag;
+  if (!drag || event.pointerId !== drag.pointerId) return;
+  posDrag = null;
+  posSettingsList.classList.remove("is-dragging");
+  drag.items.forEach((element) => { element.style.transform = ""; });
+  drag.item.classList.remove("is-lifted");
+  const key = drag.item.dataset.posKey;
+  if (commit && movePosItem(drag.fromIndex, drag.toIndex)) {
+    posSettingsList.querySelector(`[data-pos-handle="${key}"]`)?.focus({ preventScroll: true });
+  }
+}
+
+posSettingsList.addEventListener("pointerup", (event) => finishPosDrag(event, true));
+posSettingsList.addEventListener("pointercancel", (event) => finishPosDrag(event, false));
+
+// キーボードでは、≡ を選んで ↑ ↓ で動かす
+posSettingsList.addEventListener("keydown", (event) => {
+  const handle = event.target instanceof Element ? event.target.closest("[data-pos-handle]") : null;
+  if (!handle || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return;
+  event.preventDefault();
+  const key = handle.dataset.posHandle;
+  const index = posLayout.order.indexOf(key);
+  if (movePosItem(index, index + (event.key === "ArrowUp" ? -1 : 1))) {
+    posSettingsList.querySelector(`[data-pos-handle="${key}"]`)?.focus();
+  }
+});
+
+/* ---- チケット番号を並べる（メニューの道具。番号は小さい順に並べて、この端末に保存） ---- */
+
+const NUMBERS_KEY = "event-cash-ticket-numbers-v1";
+const MAX_NUMBERS = 1000;
+const MAX_NUMBER_LENGTH = 30;
+const numbersOpenButton = document.getElementById("numbers-open-button");
+const numbersSheet = document.getElementById("numbers-sheet");
+const numbersForm = document.getElementById("numbers-form");
+const numbersInput = document.getElementById("numbers-input");
+const numbersMessage = document.getElementById("numbers-message");
+const numbersCount = document.getElementById("numbers-count");
+const numbersCopyButton = document.getElementById("numbers-copy-button");
+const numbersList = document.getElementById("numbers-list");
+const numbersEmpty = document.getElementById("numbers-empty");
+const numbersClearButton = document.getElementById("numbers-clear-button");
+const numbersCloseButton = document.getElementById("numbers-close-button");
+const defaultNumbersMessage = numbersMessage.textContent;
+// 数字の部分を数として比べる（00155 < 00576 < 01125。先頭の0はそのまま残す）
+const numberCollator = new Intl.Collator("ja", { numeric: true });
+const NUMBER_SEPARATORS = /[\s,、，;；]+/;
+
+const sortTicketNumbers = (list) => [...list].sort((a, b) => numberCollator.compare(a, b) || (a < b ? -1 : a > b ? 1 : 0));
+
+function readTicketNumbers() {
+  try {
+    const list = JSON.parse(localStorage.getItem(NUMBERS_KEY));
+    return Array.isArray(list) ? sortTicketNumbers([...new Set(list.filter((item) => typeof item === "string" && item))].slice(0, MAX_NUMBERS)) : [];
+  } catch (_) {
+    return [];
+  }
+}
+
+let ticketNumbers = readTicketNumbers();
+
+function saveTicketNumbers() {
+  try {
+    if (ticketNumbers.length) localStorage.setItem(NUMBERS_KEY, JSON.stringify(ticketNumbers));
+    else localStorage.removeItem(NUMBERS_KEY);
+  } catch (_) { /* 保存不可でも並べ替えは続ける */ }
+}
+
+function setNumbersMessage(text, tone = "") {
+  numbersMessage.textContent = text;
+  numbersMessage.className = `numbers-message${tone ? ` is-${tone}` : ""}`;
+}
+
+// highlight に入っている番号（いま追加したもの）を色付けして、見える位置までスクロールする
+function renderTicketNumbers(highlight = []) {
+  const count = ticketNumbers.length;
+  numbersCount.innerHTML = count
+    ? `${count.toLocaleString("ja-JP")}件 <span>${escapeHtml(ticketNumbers[0])} 〜 ${escapeHtml(ticketNumbers[count - 1])}</span>`
+    : "0件";
+  numbersEmpty.hidden = count > 0;
+  numbersClearButton.hidden = count === 0;
+  numbersCopyButton.disabled = count === 0;
+  numbersList.innerHTML = ticketNumbers.map((value, index) => `
+    <li class="numbers-item${highlight.includes(value) ? " is-new" : ""}">
+      <span class="numbers-index">${index + 1}</span>
+      <span class="numbers-value">${escapeHtml(value)}</span>
+      <button class="numbers-remove" type="button" data-remove-number="${index}" aria-label="${escapeHtml(value)}を消す">×</button>
+    </li>`).join("");
+  const added = numbersList.querySelector(".is-new");
+  if (added) {
+    added.scrollIntoView({ block: "nearest" });
+    window.setTimeout(() => numbersList.querySelectorAll(".is-new").forEach((element) => element.classList.remove("is-new")), 1600);
+  }
+}
+
+// 改行・スペース・カンマで区切って、まとめて追加する。全角の数字は半角にそろえる
+function addTicketNumbers(text) {
+  const tokens = text.normalize("NFKC").split(NUMBER_SEPARATORS).map((token) => token.trim()).filter(Boolean);
+  if (tokens.length === 0) {
+    setNumbersMessage("番号を入力してください。", "warning");
+    return { accepted: [], invalid: [] };
+  }
+  const added = [];
+  const duplicates = [];
+  const invalid = [];
+  tokens.forEach((token) => {
+    if (token.length > MAX_NUMBER_LENGTH || !/^[0-9A-Za-z-]+$/.test(token)) invalid.push(token);
+    else if (ticketNumbers.includes(token) || added.includes(token)) duplicates.push(token);
+    else added.push(token);
+  });
+  const accepted = added.slice(0, Math.max(0, MAX_NUMBERS - ticketNumbers.length));
+  ticketNumbers = sortTicketNumbers([...ticketNumbers, ...accepted]);
+  saveTicketNumbers();
+  renderTicketNumbers(accepted);
+  const listText = (items) => `${items.slice(0, 3).join("、")}${items.length > 3 ? " など" : ""}`;
+  const notes = [];
+  if (duplicates.length) notes.push(`${listText(duplicates)} はすでに入っています`);
+  if (invalid.length) notes.push(`${listText(invalid)} は番号として使えません`);
+  if (added.length > accepted.length) notes.push(`入れられるのは${MAX_NUMBERS.toLocaleString("ja-JP")}件までです`);
+  if (accepted.length === 0) {
+    setNumbersMessage(`${notes.join("。")}。`, "warning");
+  } else {
+    const head = accepted.length === 1 ? `${accepted[0]} を追加しました` : `${accepted.length}件を追加しました`;
+    setNumbersMessage(notes.length ? `${head}（${notes.join("。")}）` : head, notes.length ? "warning" : "ok");
+  }
+  return { accepted, invalid };
+}
+
+numbersForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const { accepted, invalid } = addTicketNumbers(numbersInput.value);
+  // 使えない文字だけだったときは、直せるように入力を残す
+  if (accepted.length > 0 || invalid.length === 0) numbersInput.value = "";
+  numbersInput.focus();
+});
+
+// 複数の番号を貼り付けたときは、区切りを残したまままとめて追加する
+numbersInput.addEventListener("paste", (event) => {
+  const text = event.clipboardData ? event.clipboardData.getData("text") : "";
+  if (!NUMBER_SEPARATORS.test(text.trim())) return;
+  event.preventDefault();
+  addTicketNumbers(text);
+});
+
+numbersList.addEventListener("click", (event) => {
+  const button = event.target instanceof Element ? event.target.closest("[data-remove-number]") : null;
+  const value = button ? ticketNumbers[Number(button.dataset.removeNumber)] : undefined;
+  if (value === undefined) return;
+  ticketNumbers = ticketNumbers.filter((item) => item !== value);
+  saveTicketNumbers();
+  renderTicketNumbers();
+  setNumbersMessage(`${value} を消しました`);
+});
+
+// 改行で区切って、小さい順にコピーする
+numbersCopyButton.addEventListener("click", async () => {
+  if (ticketNumbers.length === 0) return;
+  flashButton(numbersCopyButton, (await copyText(ticketNumbers.join("\n"))) ? "コピーしました" : "コピーできません");
+});
+
+let numbersClearTimer = 0;
+
+function disarmNumbersClear() {
+  window.clearTimeout(numbersClearTimer);
+  numbersClearButton.classList.remove("is-armed");
+  numbersClearButton.textContent = "すべて消す";
+}
+
+numbersClearButton.addEventListener("click", () => {
+  if (!numbersClearButton.classList.contains("is-armed")) {
+    numbersClearButton.classList.add("is-armed");
+    numbersClearButton.textContent = "もう一度押すと、すべて消します";
+    numbersClearTimer = window.setTimeout(disarmNumbersClear, 3000);
+    return;
+  }
+  disarmNumbersClear();
+  ticketNumbers = [];
+  saveTicketNumbers();
+  renderTicketNumbers();
+  setNumbersMessage("すべて消しました");
+});
+
+numbersOpenButton.addEventListener("click", () => {
+  disarmNumbersClear();
+  setNumbersMessage(defaultNumbersMessage);
+  renderTicketNumbers();
+  openSheet(numbersSheet, { focus: numbersInput, returnFocus: menuButton });
+});
+
+numbersCloseButton.addEventListener("click", () => closeSheet());
+
+renderTicketNumbers();
+
 /* ---- 電卓（画面に浮かぶボタンから開く。結果のコピーと計算のログ付き） ---- */
 
 const CALC_LOG_KEY = "event-cash-ticket-calc-log-v1";
@@ -1865,8 +2216,7 @@ function scheduleFabIdle() {
 
 function updateFabVisibility() {
   calcFab.hidden = !calcUi.showFab || !calcPanel.hidden;
-  calcFabToggle.setAttribute("aria-pressed", String(calcUi.showFab));
-  calcFabToggle.textContent = calcUi.showFab ? "画面のボタン：表示中" : "画面のボタン：非表示";
+  calcFabToggle.setAttribute("aria-checked", String(calcUi.showFab));
   if (!calcFab.hidden) {
     placeFab();
     scheduleFabIdle();

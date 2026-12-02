@@ -91,9 +91,16 @@
             <span class="step-number">03</span>
             <h2 id="pos-heading">レジの表示</h2>
           </div>
-          <span class="section-note">レジの画面を見て入力</span>
+          <div class="section-tools">
+            <span class="section-note">レジの画面を見て入力</span>
+            <button id="pos-settings-button" class="tool-chip" type="button" aria-haspopup="dialog" aria-label="レジの表示の設定（項目の表示と順番）">
+              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>
+              <span>設定</span>
+            </button>
+          </div>
         </div>
-        <div class="pos-grid">
+        <p id="pos-empty" class="pos-empty" hidden>表示する項目がありません。「設定」から表示する項目を選んでください。</p>
+        <div id="pos-grid" class="pos-grid">
           <div class="pos-field">
             <label class="field-label" for="pos-total">売上総額</label>
             <div class="field-wrap yen"><input id="pos-total" data-pos="total" type="number" inputmode="numeric" min="0" step="1" placeholder="0"></div>
@@ -176,11 +183,11 @@
       <footer class="privacy-note" aria-labelledby="privacy-heading">
         <h2 id="privacy-heading">データの取り扱い</h2>
         <ul>
-          <li>入力した金額や枚数、電卓のログは自動で保存され、この端末のブラウザの中にだけ残ります。</li>
+          <li>入力した金額や枚数、電卓のログ、並べたチケット番号は自動で保存され、この端末のブラウザの中にだけ残ります。</li>
           <li>アプリが入力内容を外部のサーバーへ送信することはありません。通信するのはアプリ本体を読み込むときだけです。</li>
           <li>共有URLに含まれるのは券種・単価・釣り銭準備金だけです。枚数や集計結果は含まれません。</li>
           <li>開発者を含め、第三者が集計データを見たり利用したりすることはありません。アクセス解析や広告のプログラムも使っていません。</li>
-          <li>「すべてリセット」や集計の削除、電卓のログの消去をするか、ブラウザのデータを消去すると、端末からも削除されます。</li>
+          <li>「すべてリセット」や集計の削除、電卓のログやチケット番号の消去をするか、ブラウザのデータを消去すると、端末からも削除されます。</li>
         </ul>
       </footer>
     </main>
@@ -281,28 +288,98 @@
     </div>
 
     <div id="menu-sheet" class="sheet-scrim" hidden>
-      <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="menu-sheet-title" aria-describedby="menu-current">
-        <h2 id="menu-sheet-title">メニュー</h2>
-        <p id="menu-current" class="sheet-desc">表示中：集計1</p>
+      <div class="sheet glass-sheet" role="dialog" aria-modal="true" aria-labelledby="menu-sheet-title" aria-describedby="menu-current">
+        <div class="glass-head">
+          <h2 id="menu-sheet-title">メニュー</h2>
+          <p id="menu-current" class="glass-sub">表示中：集計1</p>
+          <button id="menu-close-button" class="sheet-x" type="button" aria-label="メニューを閉じる">×</button>
+        </div>
+
         <p class="menu-group-title">この集計</p>
-        <div class="menu-row">
-          <button id="rename-open-button" class="sheet-button sheet-secondary is-compact" type="button" aria-haspopup="dialog">名前を変える</button>
-          <button id="delete-tally-open-button" class="sheet-button sheet-secondary is-compact is-danger-text" type="button" aria-haspopup="dialog">この集計を削除</button>
+        <div class="menu-group">
+          <button id="rename-open-button" class="menu-item" type="button" aria-haspopup="dialog">
+            <span class="menu-icon" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/></svg></span>
+            <span class="menu-label">名前を変える</span>
+            <span class="menu-chevron" aria-hidden="true">›</span>
+          </button>
+          <button id="delete-tally-open-button" class="menu-item is-danger" type="button" aria-haspopup="dialog">
+            <span class="menu-icon" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><path d="M5 7h14"/><path d="M10 11v6M14 11v6"/><path d="M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12"/><path d="M9 7V4h6v3"/></svg></span>
+            <span class="menu-label">この集計を削除</span>
+            <span class="menu-chevron" aria-hidden="true">›</span>
+          </button>
         </div>
-        <p id="delete-tally-note" class="sheet-note" hidden>集計が1つのときは削除できません。中身を消すときは「リセット」を使ってください。</p>
-        <p class="sheet-note">上のタブを長押しすると、左右に動かして順番を変えられます。</p>
+        <p id="delete-tally-note" class="menu-note" hidden>集計が1つのときは削除できません。中身を消すときは「リセット」を使ってください。</p>
+        <p class="menu-note">上のタブを長押しすると、左右に動かして順番を変えられます。</p>
+
         <p class="menu-group-title">設定の共有（券種・単価・釣り銭準備金）</p>
-        <div class="menu-row">
-          <button id="share-open-button" class="sheet-button sheet-secondary is-compact" type="button" aria-haspopup="dialog">共有URLを作る</button>
-          <button id="import-open-button" class="sheet-button sheet-secondary is-compact" type="button" aria-haspopup="dialog">URLから読み込む</button>
+        <div class="menu-group">
+          <button id="share-open-button" class="menu-item" type="button" aria-haspopup="dialog">
+            <span class="menu-icon" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1"/><path d="M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1"/></svg></span>
+            <span class="menu-label">共有URLを作る</span>
+            <span class="menu-chevron" aria-hidden="true">›</span>
+          </button>
+          <button id="import-open-button" class="menu-item" type="button" aria-haspopup="dialog">
+            <span class="menu-icon" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><path d="M12 4v11"/><path d="M7.5 10.5L12 15l4.5-4.5"/><path d="M5 19h14"/></svg></span>
+            <span class="menu-label">URLから読み込む</span>
+            <span class="menu-chevron" aria-hidden="true">›</span>
+          </button>
         </div>
-        <p class="menu-group-title">電卓</p>
-        <div class="menu-row">
-          <button id="calc-open-button" class="sheet-button sheet-secondary is-compact" type="button">電卓を開く</button>
-          <button id="calc-fab-toggle" class="sheet-button sheet-secondary is-compact" type="button" aria-pressed="true">画面のボタン：表示中</button>
+
+        <p class="menu-group-title">道具</p>
+        <div class="menu-group">
+          <button id="calc-open-button" class="menu-item" type="button">
+            <span class="menu-icon" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><rect x="5" y="3" width="14" height="18" rx="3"/><path d="M8.5 7.5h7"/><path d="M8.5 12h.01M12 12h.01M15.5 12h.01M8.5 16h.01M12 16h.01M15.5 16h.01"/></svg></span>
+            <span class="menu-label">電卓を開く</span>
+            <span class="menu-chevron" aria-hidden="true">›</span>
+          </button>
+          <div class="menu-item is-static">
+            <span class="menu-icon" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><rect x="4" y="4" width="16" height="16" rx="5"/><circle cx="12" cy="12" r="3.5"/></svg></span>
+            <span id="calc-fab-label" class="menu-label">電卓ボタンを画面に表示</span>
+            <button id="calc-fab-toggle" class="switch" type="button" role="switch" aria-checked="true" aria-labelledby="calc-fab-label"></button>
+          </div>
+          <button id="numbers-open-button" class="menu-item" type="button" aria-haspopup="dialog">
+            <span class="menu-icon" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><path d="M10 6h10M10 12h10M10 18h10"/><path d="M4 5.5L5.5 4.5V9"/><path d="M4 15a1.5 1.5 0 0 1 3 0c0 1.2-3 2.3-3 4h3"/></svg></span>
+            <span class="menu-label">チケット番号を並べる</span>
+            <span class="menu-chevron" aria-hidden="true">›</span>
+          </button>
         </div>
+      </div>
+    </div>
+
+    <div id="numbers-sheet" class="sheet-scrim is-top" hidden>
+      <form id="numbers-form" class="sheet glass-sheet" role="dialog" aria-modal="true" aria-labelledby="numbers-title" aria-describedby="numbers-desc" novalidate>
+        <div class="glass-head">
+          <h2 id="numbers-title">チケット番号を並べる</h2>
+          <p id="numbers-desc" class="glass-sub">打ち込んだ番号を、小さい順に並べます。</p>
+          <button id="numbers-close-button" class="sheet-x" type="button" aria-label="チケット番号を並べるを閉じる">×</button>
+        </div>
+        <label class="sheet-field-label" for="numbers-input">番号</label>
+        <div class="numbers-entry">
+          <input id="numbers-input" class="text-field" type="text" inputmode="numeric" autocomplete="off" enterkeyhint="enter" placeholder="例：00155" aria-describedby="numbers-message">
+          <button id="numbers-add-button" class="sheet-button sheet-primary is-compact" type="submit">追加</button>
+        </div>
+        <p id="numbers-message" class="numbers-message" role="status">1つずつ追加するほか、改行・スペース・カンマで区切ってまとめて貼り付けることもできます。</p>
+        <div class="numbers-summary">
+          <p id="numbers-count" class="numbers-count">0件</p>
+          <button id="numbers-copy-button" class="calc-copy" type="button">並べてコピー</button>
+        </div>
+        <ol id="numbers-list" class="numbers-list"></ol>
+        <p id="numbers-empty" class="numbers-empty">まだ番号がありません。</p>
+        <button id="numbers-clear-button" class="calc-log-clear" type="button" hidden>すべて消す</button>
+      </form>
+    </div>
+
+    <div id="pos-settings-sheet" class="sheet-scrim" hidden>
+      <div class="sheet glass-sheet" role="dialog" aria-modal="true" aria-labelledby="pos-settings-title" aria-describedby="pos-settings-desc">
+        <div class="glass-head">
+          <h2 id="pos-settings-title">レジの表示の設定</h2>
+          <p id="pos-settings-desc" class="glass-sub">表示する項目と順番を選べます。非表示の項目は照合に使いません（入れた数字は残ります）。</p>
+          <button id="pos-settings-close" class="sheet-x" type="button" aria-label="レジの表示の設定を閉じる">×</button>
+        </div>
+        <ol id="pos-settings-list" class="menu-group reorder-list"></ol>
+        <p class="menu-note">左の ≡ を上下にドラッグすると順番を変えられます。</p>
         <div class="sheet-actions">
-          <button id="menu-close-button" class="sheet-button sheet-cancel" type="button">閉じる</button>
+          <button id="pos-settings-reset" class="sheet-button sheet-secondary is-compact" type="button">最初の並びに戻す</button>
         </div>
       </div>
     </div>
