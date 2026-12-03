@@ -170,12 +170,16 @@
         </div>
         <p id="suggestions-lead" class="suggestions-lead"></p>
         <div id="ticket-suggestions" class="suggestion-group" hidden>
-          <h3 class="suggestion-group-title">当日券の入力</h3>
+          <div class="suggestion-group-head"><h3 class="suggestion-group-title">当日券の入力</h3><span class="suggestion-group-order">可能性の高い順</span></div>
           <ol id="suggestions-list" class="suggestions-list"></ol>
+          <button id="ticket-suggestions-more" class="suggestions-more" type="button" aria-controls="suggestions-list" aria-expanded="false" hidden></button>
+          <p id="ticket-suggestions-note" class="suggestions-note" hidden></p>
         </div>
         <div id="cash-suggestions" class="suggestion-group" hidden>
-          <h3 class="suggestion-group-title">現金の数え間違い</h3>
+          <div class="suggestion-group-head"><h3 class="suggestion-group-title">現金の数え間違い</h3><span class="suggestion-group-order">可能性の高い順</span></div>
           <ol id="cash-suggestions-list" class="suggestions-list"></ol>
+          <button id="cash-suggestions-more" class="suggestions-more" type="button" aria-controls="cash-suggestions-list" aria-expanded="false" hidden></button>
+          <p id="cash-suggestions-note" class="suggestions-note" hidden></p>
         </div>
         <p id="suggestions-empty" class="suggestions-empty" hidden></p>
       </section>

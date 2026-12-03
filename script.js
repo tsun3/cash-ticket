@@ -15,9 +15,18 @@ const PRESET_FORMAT = "1";
 const MAX_PRESET_TICKETS = 30;
 const MAX_TICKET_NAME_LENGTH = 40;
 const MAX_AMOUNT = 100000000;
-const MAX_SUGGESTIONS = 8;
-const MAX_CASH_SUGGESTIONS = 3;
-const MAX_CASH_MISCOUNT = 10;
+// 入力ずれの候補：可能性の高い順に並べ、まず上位を見せる。「残りN件も表示」で上限まで並べる
+const SUGGESTION_PREVIEW = 5;
+const MAX_LISTED_SUGGESTIONS = 100;
+// 1つの金種でこれより多く数え違えることは考えない
+const MAX_MISCOUNT_PIECES = 1000;
+// 2つの金種にまたがる数え間違いは、それぞれバラで9枚まで、または10枚の束単位（100枚まで）のもの
+const PAIR_LOOSE_LIMIT = 9;
+const PAIR_BUNDLE_LIMIT = 100;
+// 可能性の高さの目安（小さいほど起こりやすい）。
+// 金種（券種）を1つ間違えるごとに MISTAKE_COST、10枚の束・50枚の棒金をまるごと数え違えるのは BUNDLE_COST
+const MISTAKE_COST = 2.5;
+const BUNDLE_COST = 2;
 const SEARCH_NODE_LIMIT = 250000;
 const HOLD_DELAY_MS = 450;
 const HOLD_INTERVAL_MS = 90;
@@ -69,6 +78,10 @@ const cashSuggestions = document.getElementById("cash-suggestions");
 const cashSuggestionsList = document.getElementById("cash-suggestions-list");
 const suggestionsEmpty = document.getElementById("suggestions-empty");
 const suggestionsCount = document.getElementById("suggestions-count");
+const ticketSuggestionsMore = document.getElementById("ticket-suggestions-more");
+const ticketSuggestionsNote = document.getElementById("ticket-suggestions-note");
+const cashSuggestionsMore = document.getElementById("cash-suggestions-more");
+const cashSuggestionsNote = document.getElementById("cash-suggestions-note");
 const addTicketButton = document.getElementById("add-ticket-button");
 const removeTicketSheet = document.getElementById("remove-ticket-sheet");
 const removeTicketTitle = document.getElementById("remove-ticket-title");
@@ -359,36 +372,84 @@ function greatestCommonDivisor(a, b) {
   return a;
 }
 
-// 差額 target を券の単価の組み合わせで表す候補を探す。
+// 1つの金種（券種）を count 枚数え違える「起こりにくさ」（小さいほど起こりやすい）。
+// 1枚ずつのずれは、枚数が多いほど起こりにくい。10枚ずつの束（硬貨は50枚の棒金も）を
+// まるごと数え違えることもあるので、束の数でも考えて、起こりやすいほうを使う
+function countCost(count, rolls = false) {
+  let cost = count - 1;
+  if (count % 10 === 0) cost = Math.min(cost, BUNDLE_COST + count / 10 - 1);
+  if (rolls && count % 50 === 0) cost = Math.min(cost, BUNDLE_COST + count / 50 - 1);
+  return cost;
+}
+
+// 束や棒金で説明できるずれの補足（例：10枚の束2個分）
+function bundleNote(count, rolls = false) {
+  const cost = countCost(count, rolls);
+  if (rolls && count % 50 === 0 && cost === BUNDLE_COST + count / 50 - 1) return `棒金（50枚）${count / 50}本分`;
+  if (count % 10 === 0 && cost === BUNDLE_COST + count / 10 - 1) return `10枚の束${count / 10}個分`;
+  return "";
+}
+
+// 候補：parts（金種・券種ごとのずれ）から、起こりにくさ（score）・枚数・間違えた種類の数をまとめる
+function makeCandidate(parts, extra = {}) {
+  return {
+    parts,
+    pieces: parts.reduce((sum, part) => sum + part.count, 0),
+    mistakes: parts.length,
+    score: parts.reduce((sum, part) => sum + MISTAKE_COST + part.cost, 0),
+    ...extra,
+  };
+}
+
+// 可能性の高い順：起こりにくさが小さい → 間違えた種類が少ない → ずれた枚数が少ない
+const byLikelihood = (a, b) => a.score - b.score || a.mistakes - b.mistakes || a.pieces - b.pieces;
+
+// 差額 target を券の単価の組み合わせで表す候補（入力の過不足）をすべて探し、
+// rank の順で上位（MAX_LISTED_SUGGESTIONS 件）だけを残す。found は見つかった候補の数。
 // limitToEntered が true（券を多く入力した側）のときは、入力済みの枚数を超える候補を出さない。
-// preferredCount（レジの点数との差）があれば、合計枚数がそれと合う候補を先に並べる。
-function findDifferenceSolutions(target, sourceTickets, limitToEntered, preferredCount = null) {
+// 組み合わせが多すぎるときは途中で打ち切る（complete: false）
+function findDifferenceSolutions(target, sourceTickets, limitToEntered, rank) {
   const usable = sourceTickets
     .filter((ticket) => ticket.price > 0 && (!limitToEntered || ticket.count > 0))
     .map((ticket) => ({ ...ticket, cap: limitToEntered ? ticket.count : Infinity }))
     .sort((a, b) => b.price - a.price);
-  if (usable.length === 0) return [];
+  const none = { list: [], found: 0, complete: true };
+  if (usable.length === 0) return none;
   const allGcd = usable.reduce((value, ticket) => greatestCommonDivisor(value, ticket.price), 0);
-  if (target % allGcd !== 0) return [];
+  if (target % allGcd !== 0) return none;
 
   const suffixGcd = new Array(usable.length);
   for (let index = usable.length - 1; index >= 0; index -= 1) {
     suffixGcd[index] = index === usable.length - 1 ? usable[index].price : greatestCommonDivisor(usable[index].price, suffixGcd[index + 1]);
   }
 
-  const solutions = [];
+  // 候補が多いときも重くならないように、上位だけを持つ（ときどき並べ替えて、下位を捨てる）
+  let best = [];
+  let worst = null;
+  let found = 0;
+  const trim = () => {
+    best.sort(rank);
+    if (best.length > MAX_LISTED_SUGGESTIONS) best = best.slice(0, MAX_LISTED_SUGGESTIONS);
+    worst = best.length === MAX_LISTED_SUGGESTIONS ? best[best.length - 1] : null;
+  };
+  const step = (count) => (count > 0 ? MISTAKE_COST + countCost(count) : 0);
   const counts = new Array(usable.length).fill(0);
   let visitedNodes = 0;
-  function search(index, remaining) {
+  function search(index, remaining, score, pieces, mistakes) {
     if (visitedNodes++ >= SEARCH_NODE_LIMIT) return;
     if (index === usable.length - 1) {
       if (remaining % usable[index].price !== 0) return;
       const lastCount = remaining / usable[index].price;
       if (lastCount > usable[index].cap) return;
+      found += 1;
+      const total = pieces + lastCount;
+      const key = { kind: "entry", score: score + step(lastCount), pieces: total, mistakes: mistakes + (lastCount > 0 ? 1 : 0), net: total };
+      if (worst && rank(key, worst) >= 0) return;
       counts[index] = lastCount;
-      const items = usable.map((ticket, itemIndex) => ({ ticket, count: counts[itemIndex] })).filter((item) => item.count > 0);
-      solutions.push({ items, totalCount: items.reduce((sum, item) => sum + item.count, 0), typeCount: items.length });
+      key.counts = counts.slice();
       counts[index] = 0;
+      best.push(key);
+      if (best.length >= MAX_LISTED_SUGGESTIONS * 2) trim();
       return;
     }
     const maxCount = Math.min(Math.floor(remaining / usable[index].price), usable[index].cap);
@@ -396,29 +457,125 @@ function findDifferenceSolutions(target, sourceTickets, limitToEntered, preferre
       const nextRemaining = remaining - count * usable[index].price;
       if (nextRemaining % suffixGcd[index + 1] !== 0) continue;
       counts[index] = count;
-      search(index + 1, nextRemaining);
+      search(index + 1, nextRemaining, score + step(count), pieces + count, mistakes + (count > 0 ? 1 : 0));
       if (visitedNodes >= SEARCH_NODE_LIMIT) break;
     }
     counts[index] = 0;
   }
-  search(0, target);
-  const preferredFirst = (solution) => (solution.totalCount === preferredCount ? 0 : 1);
-  return solutions
-    .sort((a, b) => preferredFirst(a) - preferredFirst(b) || a.totalCount - b.totalCount || a.typeCount - b.typeCount)
-    .slice(0, MAX_SUGGESTIONS);
+  search(0, target, 0, 0, 0);
+  trim();
+  const list = best.map(({ counts: chosen, ...key }) => ({
+    ...key,
+    parts: usable.map((ticket, index) => ({ ticket, count: chosen[index], cost: countCost(chosen[index]) })).filter((part) => part.count > 0),
+  }));
+  return { list, found, complete: visitedNodes < SEARCH_NODE_LIMIT };
 }
 
-// 1つの金種を数え間違えたと考えると差額に合う候補。
-// 現金が多い（多く数えた）ときは、入力した枚数を超える候補は出さない。
+// 券種の取り違え：単価の違う券を count 枚、別の券種として入力した（合計の枚数は変わらない）。
+// underEntered（当日券が売上より少ない）なら、高い券を安い券として入力している
+function findTicketMixups(target, sourceTickets, underEntered) {
+  const priced = sourceTickets.filter((ticket) => ticket.price > 0);
+  const result = [];
+  priced.forEach((actual) => {
+    priced.forEach((entered) => {
+      const gap = underEntered ? actual.price - entered.price : entered.price - actual.price;
+      if (actual === entered || gap <= 0 || target % gap !== 0) return;
+      const count = target / gap;
+      // 入力した枚数より多くは取り違えられない
+      if (count > entered.count) return;
+      result.push(makeCandidate([{ ticket: entered, count, cost: countCost(count) }], { kind: "mixup", actual, entered, net: 0 }));
+    });
+  });
+  return result;
+}
+
+const isCoin = (denomination) => denomination <= 500;
+const cashPart = (denomination, count) => ({ denomination, count, cost: countCost(count, isCoin(denomination)) });
+const pairCountOk = (count) => count <= PAIR_LOOSE_LIMIT || (count % 10 === 0 && count <= PAIR_BUNDLE_LIMIT);
+
+// 現金の数え間違いの候補（可能性の高い順）。
+// - 1つの金種で説明できるものはすべて（1,000枚まで）
+// - 2つの金種にまたがるもの（どちらも同じ向きのずれ）は、それぞれバラで9枚まで、または10枚の束単位のもの
+// 多く数えた（現金が多い）ときは、入力した枚数より多く数え違えることはないので出さない
 function findCashCandidates(difference, cash) {
   const target = Math.abs(difference);
-  return CASH_DENOMINATIONS
-    .filter((denomination) => target % denomination === 0)
-    .map((denomination) => ({ denomination, count: target / denomination }))
-    .filter(({ denomination, count }) => count <= MAX_CASH_MISCOUNT && (difference < 0 || count <= cash[denomination]))
-    .sort((a, b) => a.count - b.count || b.denomination - a.denomination)
-    .slice(0, MAX_CASH_SUGGESTIONS);
+  const possible = (denomination, count) => count >= 1 && count <= MAX_MISCOUNT_PIECES && (difference < 0 || count <= cash[denomination]);
+  const candidates = [];
+  CASH_DENOMINATIONS.forEach((denomination, index) => {
+    if (target % denomination === 0 && possible(denomination, target / denomination)) {
+      candidates.push(makeCandidate([cashPart(denomination, target / denomination)]));
+    }
+    CASH_DENOMINATIONS.slice(index + 1).forEach((smaller) => {
+      for (let count = 1; count <= PAIR_BUNDLE_LIMIT && count * denomination < target; count += 1) {
+        if (!pairCountOk(count)) continue;
+        const rest = target - count * denomination;
+        if (rest % smaller !== 0) continue;
+        const restCount = rest / smaller;
+        if (!pairCountOk(restCount) || !possible(denomination, count) || !possible(smaller, restCount)) continue;
+        candidates.push(makeCandidate([cashPart(denomination, count), cashPart(smaller, restCount)]));
+      }
+    });
+  });
+  return candidates.sort(byLikelihood);
 }
+
+const ticketNameHtml = (ticket) => escapeHtml(ticket.name.trim() || "名称未入力の券");
+
+function ticketCandidateHtml(candidate, direction, matches) {
+  if (candidate.kind === "mixup") {
+    return `<li>${ticketNameHtml(candidate.actual)}${candidate.pieces.toLocaleString("ja-JP")}枚を、${ticketNameHtml(candidate.entered)}として入力している可能性<span class="suggestion-meta">合計の枚数は変わりません${matches ? "・点数とも合います" : ""}</span></li>`;
+  }
+  const details = candidate.parts.map(({ ticket, count }) => `${ticketNameHtml(ticket)}を${count.toLocaleString("ja-JP")}枚`).join("、");
+  return `<li>${details}${direction}入力している可能性<span class="suggestion-meta">合計 ${candidate.pieces.toLocaleString("ja-JP")}枚・${candidate.mistakes}券種${matches ? "・点数の差とも合います" : ""}</span></li>`;
+}
+
+function cashCandidateHtml(candidate, direction) {
+  const [first, second] = candidate.parts;
+  const name = (part) => denominationName(part.denomination);
+  const count = (part) => part.count.toLocaleString("ja-JP");
+  const notes = candidate.parts
+    .map((part) => ({ part, note: bundleNote(part.count, isCoin(part.denomination)) }))
+    .filter(({ note }) => note)
+    .map(({ part, note }) => (second ? `${name(part)}${count(part)}枚は${note}` : note));
+  const title = second
+    ? `${name(first)}${count(first)}枚と${name(second)}${count(second)}枚を${direction}数えている可能性`
+    : `${name(first)}を${count(first)}枚${direction}数えている可能性`;
+  const recount = second ? `${name(first)}と${name(second)}の枚数を数え直してください` : `${name(first)}の枚数を数え直してください`;
+  return `<li>${title}<span class="suggestion-meta">${notes.length ? `${notes.join("、")}。` : ""}${recount}</span></li>`;
+}
+
+const suggestionGroups = {
+  ticket: { list: suggestionsList, more: ticketSuggestionsMore, note: ticketSuggestionsNote },
+  cash: { list: cashSuggestionsList, more: cashSuggestionsMore, note: cashSuggestionsNote },
+};
+const suggestionsExpanded = { ticket: false, cash: false };
+
+// 候補は可能性の高い順に、まず上位だけ見せる。「残りN件も表示」で上限まで並べる。
+// found：見つかった候補の数（上位だけを受け取ったときは、それより多い）
+function renderSuggestionGroup(key, candidates, renderItem, { found = candidates.length, complete = true } = {}) {
+  const { list, more, note } = suggestionGroups[key];
+  const expanded = suggestionsExpanded[key];
+  const listed = candidates.slice(0, MAX_LISTED_SUGGESTIONS);
+  list.innerHTML = (expanded ? listed : listed.slice(0, SUGGESTION_PREVIEW)).map(renderItem).join("");
+  const rest = listed.length - SUGGESTION_PREVIEW;
+  more.hidden = rest <= 0;
+  more.textContent = expanded ? `上位${SUGGESTION_PREVIEW}件だけ表示` : `残り${rest.toLocaleString("ja-JP")}件も表示`;
+  more.setAttribute("aria-expanded", String(expanded && rest > 0));
+  const notes = [];
+  if (found > listed.length) notes.push(`全${found.toLocaleString("ja-JP")}件のうち、可能性の高い${listed.length}件までを表示しています。`);
+  if (!complete) notes.push("組み合わせが多いため、すべては探しきれていません。");
+  note.textContent = notes.join("");
+  note.hidden = notes.length === 0 || (!expanded && rest > 0);
+}
+
+Object.entries(suggestionGroups).forEach(([key, { more }]) => {
+  more.addEventListener("click", () => {
+    suggestionsExpanded[key] = !suggestionsExpanded[key];
+    calculate({ shouldSave: false });
+    // 閉じたときは、ボタンが画面から外れないようにする
+    if (!suggestionsExpanded[key]) more.scrollIntoView({ block: "nearest" });
+  });
+});
 
 // 入力ずれの候補。
 // - registerDiff: 手元の現金 − レジ金（レジの表示）。レジの表示が未入力なら null
@@ -436,15 +593,25 @@ function showSuggestions({ registerDiff, salesDiff, cash, itemsDiff, floatGap = 
   const ticketBase = explainedByFloat ? 0 : rawTicketBase;
   const visible = cashBase !== 0 || (salesDiff ?? 0) !== 0;
   suggestionsCard.hidden = !visible;
-  if (!visible) return { cashCount: 0, ticketCount: 0, explained: false };
+  if (!visible) {
+    // すべて合ったら、次にずれたときはまた上位だけから見せる
+    suggestionsExpanded.ticket = false;
+    suggestionsExpanded.cash = false;
+    return { cashCount: 0, ticketCount: 0, explained: false };
+  }
 
-  // 点数の差と同じ向きなら、その枚数に合う候補を先に出す
-  const preferredCount = itemsDiff !== null && itemsDiff !== 0 && Math.sign(itemsDiff) === Math.sign(ticketBase) ? Math.abs(itemsDiff) : null;
-  const ticketSolutions = ticketBase ? findDifferenceSolutions(Math.abs(ticketBase), tickets, ticketBase < 0, preferredCount) : [];
+  const underEntered = ticketBase > 0;
+  // レジの点数の差と合う候補を先に並べる（入力の過不足は枚数がずれ、取り違えは枚数が変わらない）
+  const matchesItems = (candidate) => itemsDiff !== null && itemsDiff === (underEntered ? candidate.net : -candidate.net);
+  const rankTickets = (a, b) => Number(matchesItems(b)) - Number(matchesItems(a)) || byLikelihood(a, b);
+  const entry = ticketBase ? findDifferenceSolutions(Math.abs(ticketBase), tickets, !underEntered, rankTickets) : { list: [], found: 0, complete: true };
+  const mixups = ticketBase ? findTicketMixups(Math.abs(ticketBase), tickets, underEntered) : [];
+  const ticketCandidates = [...entry.list, ...mixups].sort(rankTickets);
+  const ticketFound = entry.found + mixups.length;
   const cashCandidates = cashBase ? findCashCandidates(cashBase, cash) : [];
-  const ticketDirection = ticketBase > 0 ? "少なく" : "多く";
+  const ticketDirection = underEntered ? "少なく" : "多く";
   const cashDirection = cashBase > 0 ? "多く" : "少なく";
-  const total = ticketSolutions.length + cashCandidates.length;
+  const total = ticketFound + cashCandidates.length;
 
   let lead;
   if (explainedByFloat) {
@@ -463,21 +630,14 @@ function showSuggestions({ registerDiff, salesDiff, cash, itemsDiff, floatGap = 
     lead = `現金の過不足が${formatYen(Math.abs(registerDiff))}、当日券とレジの売上の差が${formatYen(Math.abs(ticketBase))}あります。`;
   }
   if (floatGap !== 0 && ticketBase !== 0) lead += "釣り銭準備金がレジの表示と合っていない点も確認してください。";
-  if (ticketBase !== 0 && itemsDiff === 0) lead += "点数は合っているので、単価の違う券の打ち間違いも考えられます。";
+  if (ticketBase !== 0 && itemsDiff === 0) lead += mixups.length ? "点数は合っているので、単価の違う券と取り違えて入力した可能性が高いです。" : "点数は合っているので、単価の違う券の打ち間違いも考えられます。";
   suggestionsLead.textContent = lead;
-  suggestionsCount.textContent = total ? `${total}件表示` : explainedByFloat ? "" : "候補なし";
+  suggestionsCount.textContent = total ? `全${total.toLocaleString("ja-JP")}件${entry.complete ? "" : "以上"}` : explainedByFloat ? "" : "候補なし";
 
-  ticketSuggestions.hidden = ticketSolutions.length === 0;
-  suggestionsList.innerHTML = ticketSolutions.map((solution) => {
-    const details = solution.items.map(({ ticket, count }) => `${escapeHtml(ticket.name.trim() || "名称未入力の券")}を${count.toLocaleString("ja-JP")}枚`).join("、");
-    const matchesItems = preferredCount !== null && solution.totalCount === preferredCount ? "・点数の差とも合います" : "";
-    return `<li>${details}${ticketDirection}入力している可能性<span class="suggestion-meta">合計 ${solution.totalCount.toLocaleString("ja-JP")}枚・${solution.typeCount}券種${matchesItems}</span></li>`;
-  }).join("");
-
+  ticketSuggestions.hidden = ticketCandidates.length === 0;
+  renderSuggestionGroup("ticket", ticketCandidates, (candidate) => ticketCandidateHtml(candidate, ticketDirection, matchesItems(candidate)), { found: ticketFound, complete: entry.complete });
   cashSuggestions.hidden = cashCandidates.length === 0;
-  cashSuggestionsList.innerHTML = cashCandidates.map(({ denomination, count }) => (
-    `<li>${denominationName(denomination)}を${count.toLocaleString("ja-JP")}枚${cashDirection}数えている可能性<span class="suggestion-meta">${denominationName(denomination)}の枚数を数え直してください</span></li>`
-  )).join("");
+  renderSuggestionGroup("cash", cashCandidates, (candidate) => cashCandidateHtml(candidate, cashDirection));
 
   suggestionsEmpty.hidden = total > 0 || explainedByFloat;
   if (total === 0) {
@@ -485,7 +645,7 @@ function showSuggestions({ registerDiff, salesDiff, cash, itemsDiff, floatGap = 
       ? "この差額に合う候補は見つかりませんでした。単価・現金の枚数・釣り銭準備金・レジの表示を確認してください。"
       : "この差額に合う現金の数え間違いは見つかりませんでした。券種の単価を入力すると、当日券の入力ずれも探せます。";
   }
-  return { cashCount: cashCandidates.length, ticketCount: ticketSolutions.length, explained: explainedByFloat };
+  return { cashCount: cashCandidates.length, ticketCount: ticketCandidates.length, explained: explainedByFloat };
 }
 
 // レジの表示どうしの食い違い（入力ミスの可能性）を知らせる

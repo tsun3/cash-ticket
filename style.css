@@ -603,18 +603,26 @@ input:focus { border-color: var(--field-focus-border); background: var(--field-f
 .check-figures dd { margin: 0; font-weight: 800; white-space: nowrap; }
 .check-figures .is-diff { font-size: 14px; }
 
-.suggestions-card { margin-top: 12px; padding: 20px; border: 1px solid var(--sugg-border); border-radius: 20px; background: var(--sugg-bg); box-shadow: var(--shadow); counter-reset: suggestion; }
+.suggestions-card { margin-top: 12px; padding: 20px; border: 1px solid var(--sugg-border); border-radius: 20px; background: var(--sugg-bg); box-shadow: var(--shadow); }
 .suggestions-card[hidden], .suggestion-group[hidden], .suggestions-empty[hidden] { display: none; }
 .suggestions-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .suggestions-heading > div { display: flex; align-items: center; gap: 9px; }
 .suggestions-count { color: var(--muted); font-size: 11px; }
 .suggestions-lead { margin-top: 10px; color: var(--muted); font-size: 12px; line-height: 1.6; }
 .suggestion-group { margin-top: 16px; }
+.suggestion-group-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .suggestion-group-title { color: var(--muted); font-size: 11px; font-weight: 800; letter-spacing: .06em; }
-.suggestions-list { display: grid; gap: 9px; margin: 8px 0 0; padding: 0; list-style: none; }
+.suggestion-group-order { color: var(--muted); font-size: 10px; font-weight: 700; white-space: nowrap; }
+/* 番号はグループごとに 1 から（上ほど可能性が高い） */
+.suggestions-list { display: grid; gap: 9px; margin: 8px 0 0; padding: 0; list-style: none; counter-reset: suggestion; }
 .suggestions-list li { position: relative; padding: 13px 13px 13px 43px; border: 1px solid var(--item-border); border-radius: 13px; background: var(--item-bg); color: var(--item-fg); font-size: 13px; font-weight: 700; line-height: 1.6; counter-increment: suggestion; }
 .suggestions-list li::before { content: counter(suggestion); position: absolute; top: 12px; left: 12px; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--badge-bg); color: var(--badge-fg); font-size: 11px; font-weight: 900; }
 .suggestion-meta { display: block; margin-top: 3px; color: var(--muted); font-size: 10px; font-weight: 500; }
+/* 候補はまず上位だけ。残りはボタンで開く */
+.suggestions-more { display: block; width: 100%; min-height: 42px; margin-top: 9px; padding: 0 12px; border: 1px solid var(--item-border); border-radius: 13px; background: transparent; color: var(--ink); font-size: 12px; font-weight: 800; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.suggestions-more:active { transform: scale(.98); }
+.suggestions-more[hidden], .suggestions-note[hidden] { display: none; }
+.suggestions-note { margin: 8px 2px 0; color: var(--muted); font-size: 11px; line-height: 1.6; }
 .suggestions-empty { margin-top: 14px; padding: 13px; border-radius: 12px; background: var(--empty-bg); color: var(--muted); font-size: 12px; line-height: 1.6; }
 
 .privacy-note { margin: 14px 2px 0; padding-top: 14px; border-top: 1px solid var(--line); color: var(--muted); }
