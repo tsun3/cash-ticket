@@ -1845,6 +1845,8 @@ posSettingsList.addEventListener("keydown", (event) => {
 const NUMBERS_KEY = "event-cash-ticket-numbers-v1";
 const MAX_NUMBERS = 1000;
 const MAX_NUMBER_LENGTH = 30;
+// 一覧とコピーで、10個ごとに区切る（数えやすいように）
+const NUMBERS_GROUP_SIZE = 10;
 const numbersOpenButton = document.getElementById("numbers-open-button");
 const numbersSheet = document.getElementById("numbers-sheet");
 const numbersForm = document.getElementById("numbers-form");
@@ -1910,8 +1912,10 @@ function renderTicketNumbers(highlight = [], duplicates = []) {
   numbersCopyButton.disabled = count === 0;
   numbersList.innerHTML = ticketNumbers.map((value, index) => {
     const state = duplicates.includes(value) ? " is-duplicate" : highlight.includes(value) ? " is-new" : "";
+    // 10個目・20個目…のあとを少しあけて、コピーしたときの区切りと同じに見せる
+    const groupEnd = (index + 1) % NUMBERS_GROUP_SIZE === 0 && index < count - 1 ? " is-group-end" : "";
     return `
-    <li class="numbers-item${state}">
+    <li class="numbers-item${state}${groupEnd}">
       <span class="numbers-index">${index + 1}</span>
       <span class="numbers-value">${escapeHtml(value)}</span>
       <button class="numbers-remove" type="button" data-remove-number="${index}" aria-label="${escapeHtml(value)}を消す">×</button>
@@ -2106,10 +2110,18 @@ numbersList.addEventListener("click", (event) => {
   setNumbersMessage(`${value} を消しました（${numbersTotalText()}）`);
 });
 
-// 改行で区切って、小さい順にコピーする
+// 小さい順に1行ずつ並べ、10個ごとに空行をはさむ（「貼り付け」で戻すときは、空行は区切りとして読み飛ばす）
+function ticketNumbersText() {
+  const groups = [];
+  for (let start = 0; start < ticketNumbers.length; start += NUMBERS_GROUP_SIZE) {
+    groups.push(ticketNumbers.slice(start, start + NUMBERS_GROUP_SIZE).join("\n"));
+  }
+  return groups.join("\n\n");
+}
+
 numbersCopyButton.addEventListener("click", async () => {
   if (ticketNumbers.length === 0) return;
-  flashButton(numbersCopyButton, (await copyText(ticketNumbers.join("\n"))) ? "コピーしました" : "コピーできません");
+  flashButton(numbersCopyButton, (await copyText(ticketNumbersText())) ? "コピーしました" : "コピーできません");
 });
 
 let numbersClearTimer = 0;
