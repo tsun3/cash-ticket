@@ -3,6 +3,8 @@
 const CASH_DENOMINATIONS = [10000, 5000, 1000, 500, 100, 50, 10, 5, 1];
 // レジの表示：売上総額・点数・現金（売上現金）・QR・クレカ・レジ金（準備金を含む）
 const POS_FIELDS = ["total", "items", "cash", "qr", "card", "drawer"];
+// 合算で、使わない集計もある項目（未入力は0として足す）。ほかの項目は、すべての集計で入力があるときだけ足す
+const OPTIONAL_POS_FIELDS = ["qr", "card"];
 // 集計（タブ）ごとのデータ。以前の版の1つだけのデータ（STORAGE_KEY）は「集計1」として引き継ぐ
 const TALLY_STORE_KEY = "event-cash-ticket-tallies-v1";
 const STORAGE_KEY = "event-cash-ticket-counter-v1";
@@ -146,6 +148,27 @@ const deleteTallyCancelButton = document.getElementById("delete-tally-cancel-but
 const toast = document.getElementById("toast");
 const updateBanner = document.getElementById("update-banner");
 const updateButton = document.getElementById("update-button");
+const combinedSection = document.getElementById("combined-section");
+const combinedEditButton = document.getElementById("combined-edit-button");
+const combinedLead = document.getElementById("combined-lead");
+const combinedFigures = document.getElementById("combined-figures");
+const cashSection = document.getElementById("cash-section");
+const posSection = document.getElementById("pos-section");
+const ticketCombinedNote = document.getElementById("ticket-combined-note");
+const suggestionsStep = document.getElementById("suggestions-step");
+const resetCountsNote = document.getElementById("reset-counts-note");
+const resetAllNote = document.getElementById("reset-all-note");
+const addKind = document.getElementById("add-kind");
+const addMembers = document.getElementById("add-members");
+const addMemberOptions = document.getElementById("add-member-options");
+const addCopyNote = document.getElementById("add-copy-note");
+const membersSheet = document.getElementById("members-sheet");
+const membersForm = document.getElementById("members-form");
+const membersOptions = document.getElementById("members-options");
+const membersError = document.getElementById("members-error");
+const membersSaveButton = document.getElementById("members-save-button");
+const membersCancelButton = document.getElementById("members-cancel-button");
+const deleteTallyDesc = document.getElementById("delete-tally-desc");
 
 let tickets = [];
 let nextTicketId = 1;
@@ -286,7 +309,8 @@ function clearPosInputs() {
 }
 
 /* ---- 集計（タブ）の保存と読み込み ----
-   store = { version: 1, activeId, tallies: [{ id, name, data: { cash, float, tickets, pos } }] }
+   store = { version: 1, activeId, tallies: [{ id, name, data: { cash, float, tickets, pos }, members? }] }
+   members があるのは合算の集計（足し合わせる集計の id。ふつうの集計だけ）。
    画面に出ているのは activeId の集計だけで、入力のたびにその集計の data を書き換えて保存する。 */
 
 let store = null;
@@ -353,8 +377,10 @@ function readStore() {
           id: tally.id,
           name: cleanTallyName(tally.name, `集計${index + 1}`),
           data: tally.data && typeof tally.data === "object" ? tally.data : {},
+          ...(Array.isArray(tally.members) ? { members: tally.members } : {}),
         }));
       if (tallies.length > 0) {
+        cleanMembers(tallies);
         const activeId = tallies.some((tally) => tally.id === saved.activeId) ? saved.activeId : tallies[0].id;
         return { version: 1, activeId, tallies };
       }
@@ -583,7 +609,10 @@ Object.entries(suggestionGroups).forEach(([key, { more }]) => {
 // レジと比べられるときは、差額を「現金の過不足（registerDiff）」と
 // 「当日券とレジの売上の差（salesDiff − registerDiff）」に分けて、それぞれの原因を探す。
 // - floatGap:     （レジ金 − レジの現金）− 釣り銭準備金。レジ側の準備金と入力した準備金の違い
-function showSuggestions({ registerDiff, salesDiff, cash, itemsDiff, floatGap = 0, registerFloat = null }) {
+// - ticketList:   照合に使う当日券（合算では、合算に入力した券と各集計で入力した券をまとめたもの）
+// - combined:     合算のとき { members, floatWho }。現金の数え間違いはそれぞれの集計の画面で探すので、
+//                 ここでは当日券の入力ずれだけを探し、現金がずれている集計を知らせる
+function showSuggestions({ registerDiff, salesDiff, cash, itemsDiff, floatGap = 0, registerFloat = null, ticketList = tickets, combined = null }) {
   const registerKnown = registerDiff !== null;
   const cashBase = registerKnown ? registerDiff : (salesDiff ?? 0);
   // 当日券と売上が合っているときは、当日券側の候補は出さない（レジの打ち間違いの可能性が高い）
@@ -591,7 +620,9 @@ function showSuggestions({ registerDiff, salesDiff, cash, itemsDiff, floatGap = 
   // 当日券との差がちょうど準備金の入力の違いと同じなら、原因は準備金の入力なので券の候補は出さない
   const explainedByFloat = floatGap !== 0 && rawTicketBase === floatGap;
   const ticketBase = explainedByFloat ? 0 : rawTicketBase;
-  const visible = cashBase !== 0 || (salesDiff ?? 0) !== 0;
+  const offMembers = combined ? combined.members.filter((member) => member.figures.registerDiff) : [];
+  const floatWho = combined ? combined.floatWho : "";
+  const visible = cashBase !== 0 || (salesDiff ?? 0) !== 0 || offMembers.length > 0;
   suggestionsCard.hidden = !visible;
   if (!visible) {
     // すべて合ったら、次にずれたときはまた上位だけから見せる
@@ -604,18 +635,23 @@ function showSuggestions({ registerDiff, salesDiff, cash, itemsDiff, floatGap = 
   // レジの点数の差と合う候補を先に並べる（入力の過不足は枚数がずれ、取り違えは枚数が変わらない）
   const matchesItems = (candidate) => itemsDiff !== null && itemsDiff === (underEntered ? candidate.net : -candidate.net);
   const rankTickets = (a, b) => Number(matchesItems(b)) - Number(matchesItems(a)) || byLikelihood(a, b);
-  const entry = ticketBase ? findDifferenceSolutions(Math.abs(ticketBase), tickets, !underEntered, rankTickets) : { list: [], found: 0, complete: true };
-  const mixups = ticketBase ? findTicketMixups(Math.abs(ticketBase), tickets, underEntered) : [];
+  const entry = ticketBase ? findDifferenceSolutions(Math.abs(ticketBase), ticketList, !underEntered, rankTickets) : { list: [], found: 0, complete: true };
+  const mixups = ticketBase ? findTicketMixups(Math.abs(ticketBase), ticketList, underEntered) : [];
   const ticketCandidates = [...entry.list, ...mixups].sort(rankTickets);
   const ticketFound = entry.found + mixups.length;
-  const cashCandidates = cashBase ? findCashCandidates(cashBase, cash) : [];
+  const cashCandidates = cashBase && !combined ? findCashCandidates(cashBase, cash) : [];
   const ticketDirection = underEntered ? "少なく" : "多く";
   const cashDirection = cashBase > 0 ? "多く" : "少なく";
   const total = ticketFound + cashCandidates.length;
+  // 合算で、売上との差が現金のずれだけで説明できるとき（現金の候補は、それぞれの集計の画面にある）
+  const cashElsewhere = Boolean(combined) && ticketBase === 0 && offMembers.length > 0;
+  const floatLead = () => `当日券との差${formatYen(Math.abs(floatGap))}は、${floatWho}釣り銭準備金の入力（${formatYen(registerFloat - floatGap)}）がレジ（${formatYen(registerFloat)}）と違うためです。準備金を確認してください。`;
 
   let lead;
-  if (explainedByFloat) {
-    lead = `${registerDiff ? `現金の過不足が${formatYen(Math.abs(registerDiff))}あります。` : ""}当日券との差${formatYen(Math.abs(floatGap))}は、釣り銭準備金の入力（${formatYen(registerFloat - floatGap)}）がレジ（${formatYen(registerFloat)}）と違うためです。準備金を確認してください。`;
+  if (combined) {
+    lead = combinedSuggestionsLead({ salesDiff, ticketBase, registerKnown, explainedByFloat, floatLead, members: combined.members, offMembers });
+  } else if (explainedByFloat) {
+    lead = `${registerDiff ? `現金の過不足が${formatYen(Math.abs(registerDiff))}あります。` : ""}${floatLead()}`;
   } else if (!registerKnown) {
     lead = `${formatYen(Math.abs(salesDiff))}の差額について、考えられる原因の候補です。`;
   } else if (salesDiff === null) {
@@ -629,23 +665,50 @@ function showSuggestions({ registerDiff, salesDiff, cash, itemsDiff, floatGap = 
   } else {
     lead = `現金の過不足が${formatYen(Math.abs(registerDiff))}、当日券とレジの売上の差が${formatYen(Math.abs(ticketBase))}あります。`;
   }
-  if (floatGap !== 0 && ticketBase !== 0) lead += "釣り銭準備金がレジの表示と合っていない点も確認してください。";
+  if (floatGap !== 0 && ticketBase !== 0) lead += `${floatWho}釣り銭準備金がレジの表示と合っていない点も確認してください。`;
   if (ticketBase !== 0 && itemsDiff === 0) lead += mixups.length ? "点数は合っているので、単価の違う券と取り違えて入力した可能性が高いです。" : "点数は合っているので、単価の違う券の打ち間違いも考えられます。";
+  if (offMembers.length) lead += `現金の数え間違いの候補は、${quoteNames(offMembers.map((member) => member.tally))}の画面で確認できます。`;
   suggestionsLead.textContent = lead;
-  suggestionsCount.textContent = total ? `全${total.toLocaleString("ja-JP")}件${entry.complete ? "" : "以上"}` : explainedByFloat ? "" : "候補なし";
+  suggestionsCount.textContent = total ? `全${total.toLocaleString("ja-JP")}件${entry.complete ? "" : "以上"}` : explainedByFloat || cashElsewhere ? "" : "候補なし";
 
   ticketSuggestions.hidden = ticketCandidates.length === 0;
   renderSuggestionGroup("ticket", ticketCandidates, (candidate) => ticketCandidateHtml(candidate, ticketDirection, matchesItems(candidate)), { found: ticketFound, complete: entry.complete });
   cashSuggestions.hidden = cashCandidates.length === 0;
   renderSuggestionGroup("cash", cashCandidates, (candidate) => cashCandidateHtml(candidate, cashDirection));
 
-  suggestionsEmpty.hidden = total > 0 || explainedByFloat;
-  if (total === 0) {
-    suggestionsEmpty.textContent = tickets.some((ticket) => ticket.price > 0)
-      ? "この差額に合う候補は見つかりませんでした。単価・現金の枚数・釣り銭準備金・レジの表示を確認してください。"
-      : "この差額に合う現金の数え間違いは見つかりませんでした。券種の単価を入力すると、当日券の入力ずれも探せます。";
+  suggestionsEmpty.hidden = total > 0 || explainedByFloat || cashElsewhere;
+  if (!suggestionsEmpty.hidden) {
+    if (combined) {
+      suggestionsEmpty.textContent = "この差額に合う当日券の入力ずれは見つかりませんでした。単価と枚数、それぞれの集計の釣り銭準備金・レジの表示を確認してください。";
+    } else {
+      suggestionsEmpty.textContent = ticketList.some((ticket) => ticket.price > 0)
+        ? "この差額に合う候補は見つかりませんでした。単価・現金の枚数・釣り銭準備金・レジの表示を確認してください。"
+        : "この差額に合う現金の数え間違いは見つかりませんでした。券種の単価を入力すると、当日券の入力ずれも探せます。";
+    }
   }
-  return { cashCount: cashCandidates.length, ticketCount: ticketCandidates.length, explained: explainedByFloat };
+  return { cashCount: cashCandidates.length, ticketCount: ticketCandidates.length, explained: explainedByFloat || cashElsewhere };
+}
+
+// 合算の候補の説明：まず当日券とレジの売上の関係、次に現金がずれている集計
+function combinedSuggestionsLead({ salesDiff, ticketBase, registerKnown, explainedByFloat, floatLead, members, offMembers }) {
+  let lead = "";
+  if (explainedByFloat) {
+    lead = floatLead();
+  } else if (salesDiff === null) {
+    lead = "";
+  } else if (ticketBase === 0) {
+    lead = salesDiff === 0 ? "当日券と売上は合っています。" : `当日券とレジの売上は合っています。売上との差${formatYen(Math.abs(salesDiff))}は、現金の過不足によるものです。`;
+  } else if (registerKnown) {
+    lead = `当日券とレジの売上の差が${formatYen(Math.abs(ticketBase))}あります。`;
+  } else {
+    const unknown = members.filter((member) => member.figures.registerDiff === null);
+    lead = `${formatYen(Math.abs(salesDiff))}の差額について、当日券の入力ずれの候補です。`;
+    if (unknown.length) lead += `${quoteNames(unknown.map((member) => member.tally))}のレジ金が未入力なので、現金の過不足が含まれているかもしれません。`;
+  }
+  if (offMembers.length) {
+    lead += `${offMembers.map(({ tally, figures }) => `「${tally.name}」は手元の現金がレジより${formatYen(Math.abs(figures.registerDiff))}${figures.registerDiff > 0 ? "多く" : "少なく"}`).join("、")}なっています。`;
+  }
+  return lead;
 }
 
 // レジの表示どうしの食い違い（入力ミスの可能性）を知らせる
@@ -679,50 +742,234 @@ function setCheckState(check, state, text) {
   check.figures.hidden = state === "pending";
 }
 
-function calculate({ shouldSave = true } = {}) {
-  const cash = getCashState();
-  let cashTotal = 0;
-  CASH_DENOMINATIONS.forEach((denomination) => {
-    const subtotal = denomination * cash[denomination];
-    cashTotal += subtotal;
-    const subtotalElement = document.getElementById(`cash-subtotal-${denomination}`);
-    subtotalElement.textContent = formatYen(subtotal);
-    subtotalElement.classList.toggle("is-zero", subtotal === 0);
-  });
+/* ---- 合算（受付1・受付2 のように別々に数えた集計を足して、当日券とまとめて照合する） ----
+   現金・釣り銭準備金・レジの表示は、合算する集計に保存してある数字を足して使う。
+   当日券は合算の集計に入力する（各集計に入力した枚数があれば、それも足す）。
+   合算に入っている集計では「レジと手元の現金」だけを照合し、当日券との照合は合算で行う。 */
 
-  const floatAmount = getFloatAmount();
-  const salesCash = cashTotal - floatAmount;
+const isCombined = (tally) => Boolean(tally) && Array.isArray(tally.members);
+const normalTallies = () => store.tallies.filter((tally) => !isCombined(tally));
+const memberTallies = (tally) => (isCombined(tally) ? tally.members.map((id) => store.tallies.find((item) => item.id === id)).filter(Boolean) : []);
+const combinedParents = (tally) => store.tallies.filter((item) => isCombined(item) && item.members.includes(tally.id));
+const quoteNames = (list) => list.map((tally) => `「${tally.name}」`).join("");
+
+// 合算に入れられるのは、ふつうの集計だけ（なくなった集計・合算・重複は外す）
+function cleanMembers(tallies) {
+  const normalIds = new Set(tallies.filter((tally) => !isCombined(tally)).map((tally) => tally.id));
+  tallies.forEach((tally) => {
+    if (isCombined(tally)) tally.members = [...new Set(tally.members)].filter((id) => typeof id === "string" && normalIds.has(id));
+  });
+}
+
+// 照合に使う数字：画面の入力から
+const formSource = () => ({ cash: getCashState(), float: getFloatAmount(), tickets, pos: getPosState() });
+
+// 照合に使う数字：保存してある集計のデータから（レジの表示で非表示の項目は未入力として扱う）
+function tallySource(data) {
+  const state = data && typeof data === "object" ? data : {};
+  return {
+    cash: Object.fromEntries(CASH_DENOMINATIONS.map((denomination) => [denomination, safeNumber(state.cash?.[denomination])])),
+    float: safeNumber(state.float),
+    tickets: Array.isArray(state.tickets)
+      ? state.tickets.map((ticket) => ({ name: String(ticket?.name || ""), price: safeNumber(ticket?.price), count: safeNumber(ticket?.count) }))
+      : [],
+    pos: Object.fromEntries(POS_FIELDS.map((key) => {
+      const value = state.pos?.[key];
+      return [key, isPosHidden(key) || value === null || value === undefined || value === "" ? null : safeNumber(value)];
+    })),
+  };
+}
+
+// 現金・当日券・レジの表示から、照合の数字を出す
+function computeFigures({ cash, float: floatAmount, tickets: list, pos }) {
+  const cashTotal = CASH_DENOMINATIONS.reduce((sum, denomination) => sum + denomination * cash[denomination], 0);
+  let ticketTotal = 0;
+  let ticketCount = 0;
+  list.forEach((ticket) => {
+    ticketTotal += ticket.price * ticket.count;
+    ticketCount += ticket.count;
+  });
+  // レジ金（未入力なら 準備金＋レジの現金）と比べる
+  const expectedDrawer = pos.drawer !== null ? pos.drawer : pos.cash !== null ? floatAmount + pos.cash : null;
+  const registerFloat = pos.drawer !== null && pos.cash !== null ? pos.drawer - pos.cash : null;
+  return {
+    cashTotal,
+    floatAmount,
+    salesCash: cashTotal - floatAmount,
+    ticketTotal,
+    ticketCount,
+    expectedDrawer,
+    registerDiff: expectedDrawer === null ? null : cashTotal - expectedDrawer,
+    registerFloat,
+    floatGap: registerFloat === null ? 0 : registerFloat - floatAmount,
+  };
+}
+
+// 同じ券名・単価の券はまとめる
+function mergeTickets(list) {
+  const merged = [];
+  list.forEach((ticket) => {
+    const same = merged.find((item) => item.name.trim() === ticket.name.trim() && item.price === ticket.price);
+    if (same) same.count += ticket.count;
+    else merged.push({ name: ticket.name, price: ticket.price, count: ticket.count });
+  });
+  return merged;
+}
+
+// 合算の数字：合算する集計の数字を足す。当日券は、合算に入力した券（画面の券）に各集計の券を足す
+function combinedSource(tally) {
+  const members = memberTallies(tally).map((member) => {
+    const source = tallySource(member.data);
+    return { tally: member, source, figures: computeFigures(source) };
+  });
+  const sources = members.map((member) => member.source);
+  const pos = Object.fromEntries(POS_FIELDS.map((key) => {
+    const values = sources.map((source) => source.pos[key]);
+    if (values.every((value) => value === null)) return [key, null];
+    if (OPTIONAL_POS_FIELDS.includes(key)) return [key, values.reduce((sum, value) => sum + (value ?? 0), 0)];
+    return [key, values.some((value) => value === null) ? null : values.reduce((sum, value) => sum + value, 0)];
+  }));
+  const memberTickets = sources.flatMap((source) => source.tickets.filter((ticket) => ticket.count > 0));
+  return {
+    cash: Object.fromEntries(CASH_DENOMINATIONS.map((denomination) => [denomination, sources.reduce((sum, source) => sum + source.cash[denomination], 0)])),
+    float: sources.reduce((sum, source) => sum + source.float, 0),
+    tickets: mergeTickets([...tickets, ...memberTickets]),
+    pos,
+    members,
+    memberTickets,
+  };
+}
+
+// 合算の内訳：足した数字と、集計ごとの数字（未入力の欄も分かるように）
+function renderCombinedCard({ members, float: floatTotal, pos }) {
+  combinedLead.textContent = members.length
+    ? `${members.map((member) => `「${member.tally.name}」`).join("と")}の現金とレジの表示を足して、当日券とまとめて照合します。現金とレジの表示はそれぞれの集計で入力し、当日券はこの下に入力してください。`
+    : "合算する集計がありません。「選び直す」で選んでください。";
+  const itemsText = (value) => `${value.toLocaleString("ja-JP")}点`;
+  const rows = members.length === 0 ? [] : [
+    { label: "手元の現金", values: members.map((member) => member.figures.cashTotal), total: members.reduce((sum, member) => sum + member.figures.cashTotal, 0), format: formatYen },
+    { label: "釣り銭準備金", values: members.map((member) => member.source.float), total: floatTotal, format: formatYen },
+    ...posLayout.order.filter((key) => !isPosHidden(key)).map((key) => ({
+      label: POS_LABELS[key],
+      values: members.map((member) => member.source.pos[key]),
+      total: pos[key],
+      format: key === "items" ? itemsText : formatYen,
+    })),
+  ];
+  combinedFigures.innerHTML = rows.map(({ label, values, total, format }) => {
+    const missing = total === null;
+    const totalText = !missing ? format(total) : values.every((value) => value === null) ? "未入力" : "未入力あり";
+    const parts = members.map((member, index) => `${escapeHtml(member.tally.name)} ${values[index] === null ? "未入力" : format(values[index])}`).join(" ／ ");
+    return `
+    <div class="combined-row">
+      <dt>${escapeHtml(label)}</dt>
+      <dd class="combined-total${missing ? " is-missing" : ""}">${totalText}</dd>
+      <dd class="combined-parts">${parts}</dd>
+    </div>`;
+  }).join("");
+}
+
+// 合算の集計では、現金集計とレジの表示の代わりに合算の内訳を出す。当日券集計の上には、合算のお知らせを出す
+function renderTallyMode(combinedMode, source, parents) {
+  combinedSection.hidden = !combinedMode;
+  cashSection.hidden = combinedMode;
+  posSection.hidden = combinedMode;
+  suggestionsStep.textContent = combinedMode ? "03" : "04";
+  let note = "";
+  if (combinedMode) {
+    renderCombinedCard(source);
+    const contributed = source.members.filter((member) => member.source.tickets.some((ticket) => ticket.count > 0));
+    if (contributed.length) {
+      const count = source.memberTickets.reduce((sum, ticket) => sum + ticket.count, 0);
+      const amount = source.memberTickets.reduce((sum, ticket) => sum + ticket.price * ticket.count, 0);
+      note = `${quoteNames(contributed.map((member) => member.tally))}に入力した当日券（${count.toLocaleString("ja-JP")}枚・${formatYen(amount)}）も足しています。`;
+    }
+  } else if (parents.length) {
+    note = `当日券は${quoteNames(parents)}にまとめて入力します。ここに入れた枚数も、合算に足されます。`;
+  }
+  ticketCombinedNote.textContent = note;
+  ticketCombinedNote.hidden = !note;
+}
+
+// 合算の「レジと手元の現金」：集計ごとに照合した結果をまとめて知らせる（ずれが打ち消し合っても見落とさない）
+function renderCombinedRegister(members) {
+  const off = members.filter((member) => member.figures.registerDiff);
+  const unknown = members.filter((member) => member.figures.registerDiff === null);
+  if (members.length === 0) {
+    setCheckState(registerCheck, "pending", "合算する集計を選ぶと照合します");
+  } else if (off.length) {
+    const explainable = off.every((member) => findCashCandidates(member.figures.registerDiff, member.source.cash).length > 0);
+    const text = off.map(({ tally, figures }) => `「${tally.name}」の現金がレジより${formatYen(Math.abs(figures.registerDiff))}${figures.registerDiff > 0 ? "多い" : "少ない"}`).join("、");
+    setCheckState(registerCheck, explainable ? "combination" : "no-combination", unknown.length ? `${text}（${quoteNames(unknown.map((member) => member.tally))}は未入力）` : text);
+  } else if (unknown.length) {
+    setCheckState(registerCheck, "pending", `${quoteNames(unknown.map((member) => member.tally))}のレジ金を入力すると照合します`);
+  } else {
+    setCheckState(registerCheck, "match", `${quoteNames(members.map((member) => member.tally))}とも、レジと手元の現金が一致しています`);
+  }
+  registerCheck.figures.hidden = true;
+}
+
+function calculate({ shouldSave = true } = {}) {
+  const active = activeTally();
+  const combinedMode = isCombined(active);
+  const source = combinedMode ? combinedSource(active) : formSource();
+  const members = combinedMode ? source.members : [];
+  // 合算に入っている集計では、当日券との照合は合算の集計で行う
+  const parents = combinedMode ? [] : combinedParents(active);
+  const deferred = parents.length > 0;
+  const { cash, pos } = source;
+  const figures = computeFigures(source);
+  const { cashTotal, floatAmount, salesCash, ticketTotal, ticketCount } = figures;
+  renderTallyMode(combinedMode, source, parents);
+
+  if (!combinedMode) {
+    CASH_DENOMINATIONS.forEach((denomination) => {
+      const subtotal = denomination * cash[denomination];
+      const subtotalElement = document.getElementById(`cash-subtotal-${denomination}`);
+      subtotalElement.textContent = formatYen(subtotal);
+      subtotalElement.classList.toggle("is-zero", subtotal === 0);
+    });
+  }
+
   cashTotalLabel.textContent = floatAmount > 0 ? "売上現金" : "現金合計";
   cashTotalElement.textContent = formatYen(salesCash);
   cashBreakdown.hidden = floatAmount === 0;
   cashGrossElement.textContent = formatYen(cashTotal);
   floatTotalElement.textContent = formatYen(floatAmount);
 
-  let ticketTotal = 0;
-  let ticketCount = 0;
+  // 画面の券種の小計。合計は、合算なら各集計に入力した券も含める
   tickets.forEach((ticket) => {
-    const subtotal = ticket.price * ticket.count;
-    ticketTotal += subtotal;
-    ticketCount += ticket.count;
-    document.getElementById(`ticket-subtotal-${ticket.id}`).textContent = formatYen(subtotal);
+    document.getElementById(`ticket-subtotal-${ticket.id}`).textContent = formatYen(ticket.price * ticket.count);
   });
   ticketTotalElement.textContent = formatYen(ticketTotal);
 
-  const pos = getPosState();
-  renderPosSummary(pos, floatAmount);
+  if (combinedMode) posSummary.hidden = true;
+  else renderPosSummary(pos, floatAmount);
 
   // レジと手元の現金：レジ金（未入力なら 準備金＋レジの現金）と、数えた現金
-  const expectedDrawer = pos.drawer !== null ? pos.drawer : pos.cash !== null ? floatAmount + pos.cash : null;
-  const registerDiff = expectedDrawer === null ? null : cashTotal - expectedDrawer;
-  registerExpectedLabel.textContent = pos.drawer !== null ? "レジ金（レジの表示）" : "準備金＋現金（レジの表示）";
-  registerExpectedElement.textContent = expectedDrawer === null ? "未入力" : formatYen(expectedDrawer);
-  registerCountedElement.textContent = formatYen(cashTotal);
-  registerDiffElement.textContent = registerDiff === null ? "—" : formatYen(Math.abs(registerDiff));
+  let { registerDiff, floatGap, registerFloat } = figures;
+  let floatWho = "";
+  if (combinedMode) {
+    // 合算では、集計ごとに照合した差を足す（どれかのレジの表示が未入力なら比べない）
+    registerDiff = members.length > 0 && members.every((member) => member.figures.registerDiff !== null)
+      ? members.reduce((sum, member) => sum + member.figures.registerDiff, 0)
+      : null;
+    const floatMembers = members.filter((member) => member.figures.floatGap !== 0);
+    floatGap = floatMembers.reduce((sum, member) => sum + member.figures.floatGap, 0);
+    registerFloat = floatMembers.length ? floatMembers.reduce((sum, member) => sum + member.figures.registerFloat, 0) : null;
+    floatWho = floatMembers.length ? `${quoteNames(floatMembers.map((member) => member.tally))}の` : "";
+  } else {
+    registerExpectedLabel.textContent = pos.drawer !== null ? "レジ金（レジの表示）" : "準備金＋現金（レジの表示）";
+    registerExpectedElement.textContent = figures.expectedDrawer === null ? "未入力" : formatYen(figures.expectedDrawer);
+    registerCountedElement.textContent = formatYen(cashTotal);
+    registerDiffElement.textContent = registerDiff === null ? "—" : formatYen(Math.abs(registerDiff));
+  }
 
   // 売上と当日券：売上現金（数えた額）＋QR＋クレカ と、当日券売上合計
-  const ticketsReady = tickets.some((ticket) => ticket.price > 0);
+  const ticketList = source.tickets;
+  const ticketsReady = ticketList.some((ticket) => ticket.price > 0);
   const salesTotal = salesCash + (pos.qr ?? 0) + (pos.card ?? 0);
-  const salesDiff = ticketsReady ? salesTotal - ticketTotal : null;
+  const salesDiff = ticketsReady && !deferred && (!combinedMode || members.length > 0) ? salesTotal - ticketTotal : null;
   const breakdown = [`売上現金 ${formatYen(salesCash)}`];
   if (pos.qr !== null) breakdown.push(`QR ${formatYen(pos.qr)}`);
   if (pos.card !== null) breakdown.push(`クレカ ${formatYen(pos.card)}`);
@@ -730,17 +977,17 @@ function calculate({ shouldSave = true } = {}) {
   salesTotalElement.textContent = formatYen(salesTotal);
   salesTicketsElement.textContent = formatYen(ticketTotal);
   salesDiffElement.textContent = salesDiff === null ? "—" : formatYen(Math.abs(salesDiff));
-  const itemsDiff = pos.items === null ? null : pos.items - ticketCount;
+  const itemsDiff = pos.items === null || deferred ? null : pos.items - ticketCount;
   itemsRow.hidden = itemsDiff === null;
   if (itemsDiff !== null) {
     itemsValueElement.textContent = `${pos.items.toLocaleString("ja-JP")}点 ／ ${ticketCount.toLocaleString("ja-JP")}枚${itemsDiff === 0 ? "（一致）" : `（${Math.abs(itemsDiff).toLocaleString("ja-JP")}枚ずれ）`}`;
   }
 
-  const registerFloat = pos.drawer !== null && pos.cash !== null ? pos.drawer - pos.cash : null;
-  const floatGap = registerFloat === null ? 0 : registerFloat - floatAmount;
-  const found = showSuggestions({ registerDiff, salesDiff, cash, itemsDiff, floatGap, registerFloat });
+  const found = showSuggestions({ registerDiff, salesDiff, cash, itemsDiff, floatGap, registerFloat, ticketList, combined: combinedMode ? { members, floatWho } : null });
 
-  if (registerDiff === null) {
+  if (combinedMode) {
+    renderCombinedRegister(members);
+  } else if (registerDiff === null) {
     setCheckState(registerCheck, "pending", "レジ金を入力すると照合します");
   } else if (registerDiff === 0) {
     setCheckState(registerCheck, "match", "レジと手元の現金が一致しています");
@@ -749,8 +996,10 @@ function calculate({ shouldSave = true } = {}) {
       `手元の現金がレジより${formatYen(Math.abs(registerDiff))}${registerDiff > 0 ? "多い" : "少ない"}`);
   }
 
-  if (salesDiff === null) {
-    setCheckState(salesCheck, "pending", "当日券の単価を入力すると照合します");
+  if (deferred) {
+    setCheckState(salesCheck, "pending", `当日券との照合は${quoteNames(parents)}で行います`);
+  } else if (salesDiff === null) {
+    setCheckState(salesCheck, "pending", combinedMode && members.length === 0 ? "合算する集計を選ぶと照合します" : "当日券の単価を入力すると照合します");
   } else if (salesDiff === 0) {
     setCheckState(salesCheck, "match", "売上と当日券が一致しています");
   } else {
@@ -758,7 +1007,8 @@ function calculate({ shouldSave = true } = {}) {
       `売上が当日券より${formatYen(Math.abs(salesDiff))}${salesDiff > 0 ? "多い" : "少ない"}`);
   }
 
-  if (shouldSave) saveState(cash);
+  // 合算の集計に保存するのは当日券だけ（現金とレジの欄は空のまま）
+  if (shouldSave) saveState(combinedMode ? undefined : cash);
 }
 
 function normalizeNumberInput(input) {
@@ -1002,7 +1252,16 @@ function finishReset(reset) {
 }
 
 resetButton.addEventListener("click", () => {
-  resetSheetDesc.textContent = `「${activeTally().name}」の消す範囲を選んでください。ほかの集計は消えません。元には戻せません。`;
+  const tally = activeTally();
+  if (isCombined(tally)) {
+    resetSheetDesc.textContent = `「${tally.name}」の消す範囲を選んでください。合算している集計の現金やレジの金額は消えません。元には戻せません。`;
+    resetCountsNote.textContent = "当日券の枚数を消し、券種・単価は残します";
+    resetAllNote.textContent = "券種も含めて、この合算の当日券の入力をすべて消します";
+  } else {
+    resetSheetDesc.textContent = `「${tally.name}」の消す範囲を選んでください。ほかの集計は消えません。元には戻せません。`;
+    resetCountsNote.textContent = "枚数とレジの金額を消し、券種・単価・釣り銭準備金は残します";
+    resetAllNote.textContent = "券種や準備金も含めて、入力をすべて消します";
+  }
   openSheet(resetSheet, { focus: resetCountsButton });
 });
 resetCountsButton.addEventListener("click", () => finishReset(resetCounts));
@@ -1285,7 +1544,8 @@ function updateTabFades() {
 function renderTallyTabs({ reveal = true } = {}) {
   tallyTabs.innerHTML = store.tallies.map((tally) => {
     const selected = tally.id === store.activeId;
-    return `<button class="tally-tab" type="button" role="tab" id="tab-${tally.id}" data-tally-id="${tally.id}" aria-selected="${selected}" aria-controls="tally-panel" tabindex="${selected ? 0 : -1}">${escapeHtml(tally.name)}</button>`;
+    const badge = isCombined(tally) ? '<span class="tab-badge">合算</span>' : "";
+    return `<button class="tally-tab${isCombined(tally) ? " is-combined" : ""}" type="button" role="tab" id="tab-${tally.id}" data-tally-id="${tally.id}" aria-selected="${selected}" aria-controls="tally-panel" tabindex="${selected ? 0 : -1}">${badge}${escapeHtml(tally.name)}</button>`;
   }).join("");
   tallyPanel.setAttribute("aria-labelledby", `tab-${store.activeId}`);
   tallyAddButton.disabled = store.tallies.length >= MAX_TALLIES;
@@ -1325,8 +1585,9 @@ function switchTally(id, { focusTab = false } = {}) {
   if (focusTab) document.getElementById(`tab-${id}`)?.focus();
 }
 
-// name をつけて作る。settings があれば、その券種・単価・準備金で作る（枚数とレジの金額は空）
-function createTally({ name, settings = null } = {}) {
+// name をつけて作る。settings があれば、その券種・単価・準備金で作る（枚数とレジの金額は空）。
+// members があれば、その集計を足し合わせる合算の集計にする
+function createTally({ name, settings = null, members = null } = {}) {
   if (store.tallies.length >= MAX_TALLIES) {
     showToast(`集計は${MAX_TALLIES}個まで作れます`);
     return null;
@@ -1337,6 +1598,7 @@ function createTally({ name, settings = null } = {}) {
     name: cleanTallyName(name, nextTallyName()),
     data: settings ? { float: settings.float, tickets: settings.tickets.map(({ name, price }) => ({ name, price, count: 0 })) } : {},
   };
+  if (members) tally.members = [...members];
   store.tallies.push(tally);
   showTally(tally.id);
   saveState();
@@ -1536,8 +1798,90 @@ function tallyNameProblem(name, exceptId = null) {
   return "";
 }
 
-// presetSettings があるときは、共有された設定で作る（コピーの選択は出さない）
+// presetSettings があるときは、共有された設定で作る（コピーの選択と、合算は出さない）
 let pendingAddPreset = null;
+// 合算の名前を、選んだ集計から自動でつけているあいだ true（自分で名前を打ったら false）
+let addNameAuto = false;
+
+const checkedValues = (container) => [...container.querySelectorAll('input[type="checkbox"]:checked')].map((input) => input.value);
+const addIsCombined = () => !addKind.hidden && addKind.querySelector("input:checked")?.value === "combined";
+
+// 合算する集計を選ぶチェックボックス（ふつうの集計だけ。見分けやすいように手元の現金も添える）
+function memberOptionsHtml(selectedIds) {
+  const list = normalTallies();
+  if (list.length === 0) return '<p class="member-options-empty">合算できる集計がありません。「＋」でふつうの集計を作ってください。</p>';
+  return list.map((tally) => `
+    <label class="check-option">
+      <input type="checkbox" value="${escapeHtml(tally.id)}"${selectedIds.includes(tally.id) ? " checked" : ""}>
+      <span>
+        <span>${escapeHtml(tally.name)}</span>
+        <small>手元の現金 ${formatYen(computeFigures(tallySource(tally.data)).cashTotal)}</small>
+      </span>
+    </label>`).join("");
+}
+
+// 合算に入れる券種：選んだ集計の券種・単価（同じものは1つに）
+function memberSettings(ids) {
+  const list = [];
+  ids.forEach((id) => {
+    const tally = store.tallies.find((item) => item.id === id);
+    tallySource(tally?.data).tickets.forEach((ticket) => {
+      if (!list.some((item) => item.name.trim() === ticket.name.trim() && item.price === ticket.price)) list.push(ticket);
+    });
+  });
+  return normalizeSettings({ tickets: list, float: 0 });
+}
+
+// 合算の名前の候補：「受付1+受付2」（長いとき・すでにあるときは「合算」「合算2」…）
+function suggestCombinedName(ids) {
+  const names = ids.map((id) => store.tallies.find((tally) => tally.id === id)?.name).filter(Boolean);
+  const joined = names.join("+");
+  if (names.length >= 2 && joined.length <= MAX_TALLY_NAME_LENGTH && !tallyNameProblem(joined)) return joined;
+  if (!tallyNameProblem("合算")) return "合算";
+  let number = 2;
+  while (tallyNameProblem(`合算${number}`)) number += 1;
+  return `合算${number}`;
+}
+
+function validateAddForm() {
+  const name = cleanTallyName(addTallyName.value, "");
+  let problem = name ? tallyNameProblem(name) : "";
+  if (!problem && addIsCombined() && checkedValues(addMemberOptions).length < 2) problem = "合算する集計を2つ以上選んでください。";
+  addTallyError.textContent = problem;
+  addTallyError.hidden = !problem;
+  addCreateButton.disabled = !name || Boolean(problem);
+}
+
+// 種類（ふつう／合算）や選んだ集計に合わせて、説明・コピーの選択・名前の候補を変える
+function updateAddForm() {
+  const combined = addIsCombined();
+  const members = combined ? checkedValues(addMemberOptions) : [];
+  addMembers.hidden = !combined;
+  if (pendingAddPreset) {
+    addTallyDesc.textContent = "名前をつけて、共有された券種・単価・釣り銭準備金の集計を作ります。今の集計はそのまま残ります。";
+  } else if (combined) {
+    addTallyDesc.textContent = "別々に数えた集計の現金とレジの表示を足して、当日券とまとめて照合する集計を作ります。当日券は、この合算の集計に入力します。";
+  } else {
+    addTallyDesc.textContent = "名前をつけて新しい集計を作り、そちらに切り替えます。今の集計はそのまま残ります。";
+  }
+  // コピーの選択：ふつうの集計は今の集計の設定、合算は選んだ集計の券種・単価
+  const canCopy = !pendingAddPreset && hasSettings(combined ? memberSettings(members) : currentSettings());
+  if (canCopy && addCopyOption.hidden) addCopyCheck.checked = true;
+  addCopyOption.hidden = !canCopy;
+  addCopyLabel.textContent = combined ? "選んだ集計の券種・単価を入れる" : `「${activeTally().name}」の設定をコピーする`;
+  addCopyNote.textContent = combined
+    ? "当日券は、この合算にまとめて入力します（枚数は入れません）"
+    : "券種・単価・釣り銭準備金をコピーします（枚数とレジの金額はコピーしません）";
+  addTallyName.placeholder = combined ? "例：受付1+2、全体" : "例：受付、2日目、レジA";
+  if (combined && (addNameAuto || !addTallyName.value.trim())) {
+    addTallyName.value = suggestCombinedName(members);
+    addNameAuto = true;
+  } else if (!combined && addNameAuto) {
+    addTallyName.value = "";
+    addNameAuto = false;
+  }
+  validateAddForm();
+}
 
 function openAddTally({ presetSettings = null } = {}) {
   if (store.tallies.length >= MAX_TALLIES) {
@@ -1545,17 +1889,17 @@ function openAddTally({ presetSettings = null } = {}) {
     return;
   }
   pendingAddPreset = presetSettings;
-  const canCopy = !presetSettings && hasSettings(currentSettings());
   addTallyTitle.textContent = presetSettings ? "共有された設定で集計を作る" : "集計を追加";
-  addTallyDesc.textContent = presetSettings
-    ? "名前をつけて、共有された券種・単価・釣り銭準備金の集計を作ります。今の集計はそのまま残ります。"
-    : "名前をつけて新しい集計を作り、そちらに切り替えます。今の集計はそのまま残ります。";
-  addCopyOption.hidden = !canCopy;
-  addCopyCheck.checked = canCopy;
-  addCopyLabel.textContent = `「${activeTally().name}」の設定をコピーする`;
+  // 合算は、ふつうの集計が2つ以上あるときに作れる（はじめは、ふつうの集計をすべて選んでおく）
+  const canCombine = !presetSettings && normalTallies().length >= 2;
+  addKind.hidden = !canCombine;
+  addKind.querySelectorAll("input").forEach((input) => { input.checked = input.value === "normal"; });
+  addMemberOptions.innerHTML = canCombine ? memberOptionsHtml(normalTallies().map((tally) => tally.id)) : "";
+  addCopyOption.hidden = true;
+  addCopyCheck.checked = false;
   addTallyName.value = "";
-  addTallyError.hidden = true;
-  addCreateButton.disabled = true;
+  addNameAuto = false;
+  updateAddForm();
   openSheet(addTallySheet, {
     focus: addTallyName,
     onDismiss: () => {
@@ -1567,17 +1911,18 @@ function openAddTally({ presetSettings = null } = {}) {
 }
 
 addTallyName.addEventListener("input", () => {
-  const name = cleanTallyName(addTallyName.value, "");
-  const problem = name ? tallyNameProblem(name) : "";
-  addTallyError.textContent = problem;
-  addTallyError.hidden = !problem;
-  addCreateButton.disabled = !name || Boolean(problem);
+  addNameAuto = false;
+  validateAddForm();
 });
+addKind.addEventListener("change", updateAddForm);
+addMemberOptions.addEventListener("change", updateAddForm);
 
 addTallyForm.addEventListener("submit", (event) => {
   event.preventDefault();
   const name = cleanTallyName(addTallyName.value, "");
-  const problem = tallyNameProblem(name);
+  const combined = addIsCombined();
+  const members = combined ? checkedValues(addMemberOptions) : null;
+  const problem = tallyNameProblem(name) || (combined && members.length < 2 ? "合算する集計を2つ以上選んでください。" : "");
   if (problem) {
     addTallyError.textContent = problem;
     addTallyError.hidden = false;
@@ -1586,14 +1931,17 @@ addTallyForm.addEventListener("submit", (event) => {
   }
   const presetSettings = pendingAddPreset;
   // コピーする設定は、新しい集計に切り替える前に読み取る
-  const settings = presetSettings || (!addCopyOption.hidden && addCopyCheck.checked ? currentSettings() : null);
+  const copy = !addCopyOption.hidden && addCopyCheck.checked;
+  const settings = presetSettings || (copy ? (combined ? memberSettings(members) : currentSettings()) : null);
   pendingAddPreset = null;
   closeSheet({ dismissed: false, restoreFocus: false });
-  const tally = createTally({ name, settings });
+  const tally = createTally({ name, settings, members });
   if (!tally) return;
   if (presetSettings) {
     markPresetHandled(encodePreset(presetSettings));
     showToast(`「${tally.name}」に共有された設定を読み込みました`);
+  } else if (combined) {
+    showToast(`「${tally.name}」を作りました（${quoteNames(memberTallies(tally))}を合算）`);
   } else {
     showToast(settings ? `「${tally.name}」を作りました（券種・単価・準備金をコピー）` : `「${tally.name}」を作りました`);
   }
@@ -1603,7 +1951,7 @@ tallyAddButton.addEventListener("click", () => openAddTally());
 addCancelButton.addEventListener("click", () => closeSheet());
 
 menuButton.addEventListener("click", () => {
-  menuCurrent.textContent = `表示中：${activeTally().name}`;
+  menuCurrent.textContent = `表示中：${activeTally().name}${isCombined(activeTally()) ? "（合算）" : ""}`;
   const onlyOne = store.tallies.length <= 1;
   deleteTallyOpenButton.disabled = onlyOne;
   deleteTallyNote.hidden = !onlyOne;
@@ -1641,7 +1989,13 @@ renameCancelButton.addEventListener("click", () => closeSheet());
 
 deleteTallyOpenButton.addEventListener("click", () => {
   if (store.tallies.length <= 1) return;
-  deleteTallyTitle.textContent = `「${activeTally().name}」を削除しますか？`;
+  const tally = activeTally();
+  const members = memberTallies(tally);
+  const parents = combinedParents(tally);
+  deleteTallyTitle.textContent = `「${tally.name}」を削除しますか？`;
+  deleteTallyDesc.textContent = isCombined(tally)
+    ? `この合算に入力した当日券の枚数・券種が消えます。元には戻せません。${members.length ? `合算していた${quoteNames(members)}はそのまま残ります。` : ""}`
+    : `この集計の枚数・券種・レジの金額がすべて消えます。元には戻せません。ほかの集計は残ります。${parents.length ? `${quoteNames(parents)}の合算からも外れます。` : ""}`;
   openSheet(deleteTallySheet, { focus: deleteTallyCancelButton, returnFocus: menuButton });
 });
 
@@ -1649,12 +2003,49 @@ deleteTallyConfirmButton.addEventListener("click", () => {
   if (store.tallies.length <= 1) return;
   const index = store.tallies.findIndex((tally) => tally.id === store.activeId);
   const [removed] = store.tallies.splice(index, 1);
+  // 合算からも外す
+  store.tallies.forEach((tally) => {
+    if (isCombined(tally)) tally.members = tally.members.filter((id) => id !== removed.id);
+  });
   closeSheet({ dismissed: false });
   showTally(store.tallies[Math.max(0, index - 1)].id);
   showToast(`「${removed.name}」を削除しました`);
 });
 
 deleteTallyCancelButton.addEventListener("click", () => closeSheet());
+
+/* 合算する集計を選び直す（合算の内訳の「選び直す」） */
+combinedEditButton.addEventListener("click", () => {
+  const tally = activeTally();
+  if (!isCombined(tally)) return;
+  membersOptions.innerHTML = memberOptionsHtml(tally.members);
+  membersError.hidden = true;
+  membersSaveButton.disabled = normalTallies().length === 0;
+  openSheet(membersSheet, { focus: membersOptions.querySelector("input") || membersCancelButton });
+});
+
+membersOptions.addEventListener("change", () => { membersError.hidden = true; });
+
+membersForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const tally = activeTally();
+  if (!isCombined(tally)) return;
+  const selected = checkedValues(membersOptions);
+  // ふつうの集計が1つしかないときは、1つでもよい
+  const need = Math.max(1, Math.min(2, normalTallies().length));
+  if (selected.length < need) {
+    membersError.textContent = need >= 2 ? "2つ以上選んでください。" : "1つ以上選んでください。";
+    membersError.hidden = false;
+    return;
+  }
+  tally.members = selected;
+  persistStore();
+  closeSheet({ dismissed: false });
+  calculate({ shouldSave: false });
+  showToast(`${quoteNames(memberTallies(tally))}を合算しています`);
+});
+
+membersCancelButton.addEventListener("click", () => closeSheet());
 
 renderTallyTabs();
 

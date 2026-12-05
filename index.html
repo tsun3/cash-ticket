@@ -37,7 +37,19 @@
         <button id="reset-button" class="reset-button" type="button" aria-haspopup="dialog">リセット</button>
       </header>
 
-      <section class="card" aria-labelledby="cash-heading">
+      <section id="combined-section" class="card" aria-labelledby="combined-heading" hidden>
+        <div class="section-heading">
+          <div>
+            <span class="step-number">01</span>
+            <h2 id="combined-heading">合算の内訳</h2>
+          </div>
+          <button id="combined-edit-button" class="tool-chip" type="button" aria-haspopup="dialog">選び直す</button>
+        </div>
+        <p id="combined-lead" class="combined-lead"></p>
+        <dl id="combined-figures" class="combined-figures"></dl>
+      </section>
+
+      <section id="cash-section" class="card" aria-labelledby="cash-heading">
         <div class="section-heading">
           <div>
             <span class="step-number">01</span>
@@ -75,6 +87,7 @@
           </div>
           <button id="add-ticket-button" class="add-ticket-button" type="button">＋ 券種を追加</button>
         </div>
+        <p id="ticket-combined-note" class="section-hint" hidden></p>
         <div id="ticket-rows" class="ticket-rows"></div>
       </section>
 
@@ -85,7 +98,7 @@
         </div>
       </div>
 
-      <section class="card" aria-labelledby="pos-heading">
+      <section id="pos-section" class="card" aria-labelledby="pos-heading">
         <div class="section-heading">
           <div>
             <span class="step-number">03</span>
@@ -165,7 +178,7 @@
 
       <section id="suggestions-card" class="suggestions-card" aria-labelledby="suggestions-heading" hidden>
         <div class="suggestions-heading">
-          <div><span class="step-number">04</span><h2 id="suggestions-heading">入力ずれの候補</h2></div>
+          <div><span id="suggestions-step" class="step-number">04</span><h2 id="suggestions-heading">入力ずれの候補</h2></div>
           <span id="suggestions-count" class="suggestions-count"></span>
         </div>
         <p id="suggestions-lead" class="suggestions-lead"></p>
@@ -203,11 +216,11 @@
         <div class="sheet-actions">
           <button id="reset-counts-button" class="sheet-button sheet-primary" type="button">
             集計だけリセット
-            <span>枚数とレジの金額を消し、券種・単価・釣り銭準備金は残します</span>
+            <span id="reset-counts-note">枚数とレジの金額を消し、券種・単価・釣り銭準備金は残します</span>
           </button>
           <button id="reset-all-button" class="sheet-button sheet-danger" type="button">
             すべてリセット
-            <span>券種や準備金も含めて、入力をすべて消します</span>
+            <span id="reset-all-note">券種や準備金も含めて、入力をすべて消します</span>
           </button>
           <button id="reset-cancel-button" class="sheet-button sheet-cancel" type="button">キャンセル</button>
         </div>
@@ -274,6 +287,14 @@
       <form id="add-tally-form" class="sheet" role="dialog" aria-modal="true" aria-labelledby="add-tally-title" aria-describedby="add-tally-desc" novalidate>
         <h2 id="add-tally-title">集計を追加</h2>
         <p id="add-tally-desc" class="sheet-desc">名前をつけて新しい集計を作り、そちらに切り替えます。今の集計はそのまま残ります。</p>
+        <div id="add-kind" class="kind-switch" role="radiogroup" aria-label="集計の種類" hidden>
+          <label class="kind-option"><input type="radio" name="add-kind" value="normal" checked><span>ふつうの集計</span></label>
+          <label class="kind-option"><input type="radio" name="add-kind" value="combined"><span>合算</span></label>
+        </div>
+        <fieldset id="add-members" class="member-picker" hidden>
+          <legend class="sheet-field-label">合算する集計（2つ以上）</legend>
+          <div id="add-member-options" class="member-options"></div>
+        </fieldset>
         <label class="sheet-field-label" for="add-tally-name">集計の名前</label>
         <input id="add-tally-name" class="text-field" type="text" maxlength="20" autocomplete="off" enterkeyhint="done" placeholder="例：受付、2日目、レジA" aria-describedby="add-tally-error">
         <p id="add-tally-error" class="sheet-error" role="alert" hidden></p>
@@ -281,7 +302,7 @@
           <input id="add-copy-check" type="checkbox" checked>
           <span>
             <span id="add-copy-label">今の集計の設定をコピーする</span>
-            <small>券種・単価・釣り銭準備金をコピーします（枚数とレジの金額はコピーしません）</small>
+            <small id="add-copy-note">券種・単価・釣り銭準備金をコピーします（枚数とレジの金額はコピーしません）</small>
           </span>
         </label>
         <div class="sheet-actions">
@@ -428,6 +449,19 @@
         <div class="sheet-actions">
           <button class="sheet-button sheet-primary" type="submit">保存する</button>
           <button id="rename-cancel-button" class="sheet-button sheet-cancel" type="button">キャンセル</button>
+        </div>
+      </form>
+    </div>
+
+    <div id="members-sheet" class="sheet-scrim" hidden>
+      <form id="members-form" class="sheet" role="dialog" aria-modal="true" aria-labelledby="members-sheet-title" aria-describedby="members-sheet-desc" novalidate>
+        <h2 id="members-sheet-title">合算する集計を選ぶ</h2>
+        <p id="members-sheet-desc" class="sheet-desc">現金とレジの表示を足し合わせる集計を、2つ以上選んでください。</p>
+        <div id="members-options" class="member-options"></div>
+        <p id="members-error" class="sheet-error" role="alert" hidden></p>
+        <div class="sheet-actions">
+          <button id="members-save-button" class="sheet-button sheet-primary" type="submit">決定</button>
+          <button id="members-cancel-button" class="sheet-button sheet-cancel" type="button">キャンセル</button>
         </div>
       </form>
     </div>

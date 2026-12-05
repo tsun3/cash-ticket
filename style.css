@@ -574,6 +574,22 @@ input:focus { border-color: var(--field-focus-border); background: var(--field-f
 .pos-summary .is-ok { color: var(--match-fg); }
 .pos-summary .is-warning { color: var(--nocombo-fg); }
 
+/* 合算：足し合わせた現金とレジの表示の内訳（合計と、集計ごとの数字） */
+.combined-lead { padding: 14px 16px 2px; color: var(--muted); font-size: 12px; line-height: 1.6; }
+.combined-figures { margin: 0; padding: 4px 16px 10px; }
+.combined-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 2px 12px; padding: 10px 0; border-top: 1px solid var(--row-line); }
+.combined-row:first-child { border-top: 0; }
+.combined-row dt { min-width: 0; font-size: 14px; font-weight: 750; }
+.combined-row dd { margin: 0; }
+.combined-total { font-size: 17px; font-weight: 800; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.combined-total.is-missing { color: var(--muted); font-size: 13px; }
+.combined-parts { grid-column: 1 / -1; color: var(--muted); font-size: 11px; font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+/* 当日券集計の上のお知らせ（合算に入っている集計・合算の集計） */
+.section-hint { margin: 0; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--band); color: var(--muted); font-size: 12px; font-weight: 600; line-height: 1.6; }
+.section-hint[hidden] { display: none; }
+/* タブの「合算」の印 */
+.tab-badge { display: inline-block; margin-right: 5px; padding: 1px 5px; border-radius: 6px; background: color-mix(in srgb, currentColor 14%, transparent); font-size: 10px; font-weight: 800; letter-spacing: 0; vertical-align: 1px; }
+
 /* 照合結果（レジと手元の現金／売上と当日券） */
 .results { margin-top: 24px; }
 .results-heading { margin: 0 2px 8px; color: var(--muted); font-size: 11px; font-weight: 800; letter-spacing: .08em; }
@@ -880,6 +896,20 @@ button.menu-item:active { background: var(--menu-press); }
 .check-option input { flex: 0 0 auto; width: 20px; height: 20px; margin: 1px 0 0; accent-color: var(--accent); }
 .check-option > span { display: grid; gap: 2px; min-width: 0; font-size: 13px; font-weight: 700; line-height: 1.5; }
 .check-option small { color: var(--muted); font-size: 11px; font-weight: 500; }
+/* 集計の種類（ふつう／合算）の切り替えと、合算する集計の選択 */
+.kind-switch { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; margin-top: 14px; padding: 4px; border: 1px solid var(--menu-group-border); border-radius: 14px; background: var(--menu-group-bg); box-shadow: inset 0 1px 0 var(--menu-group-sheen); }
+.kind-switch[hidden] { display: none; }
+.kind-option { position: relative; display: grid; min-width: 0; }
+.kind-option input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.kind-option span { display: grid; place-items: center; min-height: 40px; padding: 0 8px; border-radius: 10px; color: var(--muted); font-size: 13px; font-weight: 800; text-align: center; transition: background-color .2s ease, color .2s ease; }
+.kind-option input:checked + span { background: var(--glass-active-bg); color: var(--glass-active-fg); box-shadow: inset 0 1px 0 var(--glass-active-sheen), 0 2px 8px var(--glass-active-shadow); }
+.kind-option input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 1px; }
+.member-picker { min-width: 0; margin: 14px 0 0; padding: 0; border: 0; }
+.member-picker > legend { margin: 0; padding: 0; }
+.member-picker[hidden] { display: none; }
+.member-options { display: grid; gap: 8px; margin-top: 8px; }
+.member-options .check-option { margin-top: 0; }
+.member-options-empty { margin: 0; padding: 12px; border-radius: 12px; background: var(--band); color: var(--muted); font-size: 12px; line-height: 1.6; }
 
 .preset-preview { margin: 12px 0 0; padding: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 12px; list-style: none; }
 .preset-preview li { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 9px 12px; border-top: 1px solid var(--row-line); font-size: 13px; font-weight: 700; }
